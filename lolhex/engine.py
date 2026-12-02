@@ -132,6 +132,8 @@ class Engine:
             self.store.official.activation_guard = activation_guard
             self.store.activation_guard = activation_guard
         self._stop = threading.Event()
+        self._data_refresh_requested = False
+        self._data_refresh_running = False
         self._data_wake = threading.Event()  # 对局结束时叫醒数据线程：对局中推迟的数据更新马上补上
         if hasattr(self.store, "hold"):
             self.store.hold = lambda: (self.state["phase"] == "ingame"
@@ -175,7 +177,11 @@ class Engine:
     def snapshot(self) -> dict:
         with self._lock:
             s = copy.deepcopy(self.state)
+            queued = self._data_refresh_requested
+            running = self._data_refresh_running
         s["data"] = self.store.status()
+        if queued or running:
+            s["data"]["data_check_state"] = "queued" if queued else "checking"
         s["settings"] = {"show_winrate": self.settings.show_winrate, "badge_position": self.settings.badge_position,
                          "overlay_on_demand": self.settings.overlay_on_demand}
         s["hero"] = self.store.heroes.get(s["hero_id"] or "")
@@ -184,7 +190,10 @@ class Engine:
 
     def _set(self, **kw) -> None:
         with self._lock:
+            left_select = bool(self.state.get("champ_select")) and "champ_select" in kw and not kw["champ_select"]
             self.state.update(kw)
+            if left_select and self._data_refresh_requested:
+                self._data_wake.set()
 
     # ---------- 玩家操作 ----------
 
@@ -213,21 +222,64 @@ class Engine:
             threading.Thread(target=self._prefetch_hero, args=(hid,), daemon=True).start()
         self._reevaluate()
 
-    def correct_slot(self, index: int, augment_id: str | None) -> None:
+    def _offer_visual_current(self, offer) -> bool:
+        revision = offer.get("visual_revision")
+        return (revision is None or self._detector is None
+                or revision == getattr(self._detector, "visual_revision", revision))
+
+    def correct_slot(self, index: int, augment_id: str | None, expected=None) -> bool:
+        """Correct only the observed offer. Never carry an override into another scan group."""
         with self._lock:
             offer = self.state.get("offer")
-            if not offer or not 0 <= index < len(offer["slots"]):
-                return
-            offer["slots"][index] = augment_id
-            offer["corrected"] = True
-        self._reevaluate()
+            if (self.state.get("phase") != "ingame" or not offer
+                    or not 0 <= index < len(offer["slots"]) or not self._offer_visual_current(offer)):
+                return False
+            raw = tuple(offer.get("ocr_slots", offer["slots"]))
+            if expected is not None and (expected != (offer.get("offer_id"), raw)
+                    or any(offer.get("pending_columns", ()))):
+                return False
+            if augment_id is not None and augment_id not in self.store.augments:
+                return False
+            corrected = dict(offer.get("manual_slots", {}))
+            corrected[index] = augment_id
+            slots = list(offer["slots"])
+            slots[index] = augment_id
+            next_offer = {**offer, "slots": slots, "ocr_slots": raw, "manual_slots": corrected}
+        return self._reevaluate(next_offer, expected_offer=offer) is not None
 
     def rescan(self) -> None:
         with self._lock:
             self._scan_epoch = getattr(self, "_scan_epoch", 0) + 1
-        if self._detector:
-            self._detector._last_fp = None
-        self._rescan.set()
+            self._evaluation_revision += 1
+            self.state.update(offer=None, evaluation=None)
+            self._rescan.set()
+
+    def request_data_refresh(self) -> None:
+        with self._lock:
+            if self._data_refresh_running:
+                return
+            self._data_refresh_requested = True
+        self._data_wake.set()
+
+    def _refresh_data(self) -> None:
+        with self._lock:
+            requested = self._data_refresh_requested and not self.store.hold()
+            if requested:
+                self._data_refresh_requested = False
+                self._data_refresh_running = True
+        if not requested:
+            self.store.refresh()
+            return
+        try:
+            self.store.sync_data(force=True, manual=True, once=True)
+        finally:
+            with self._lock:
+                self._data_refresh_running = False
+                if self.store.sync_state == "deferred":
+                    # A match started before the check; the request is still pending.
+                    self._data_refresh_requested = True
+                    if not self.store.hold():
+                        self._data_wake.set()
 
     def set_game_lang(self, lang: str) -> None:
         """设置里换了游戏语言：换认字用的名字表，选人界面的缓存作废。"""
@@ -278,7 +330,7 @@ class Engine:
         while not self._stop.is_set():
             self._data_wake.clear()
             try:
-                self.store.refresh()
+                self._refresh_data()
                 self._load_icons()
                 self._panel_cache = (None, None)
                 self._reevaluate()
@@ -757,7 +809,11 @@ class Engine:
                 proven = None  # 换过窗口尺寸：换回来也要等标题条重新认出才放慢
             now = time.monotonic()
             forced = self._rescan.is_set()
-            self._rescan.clear()
+            if forced:
+                with self._lock:
+                    self._rescan.clear()
+                det.clear_tracking()
+                visible, misses, verify_layout = False, 0, False
             offer, ran = None, False
             self._scan_discarded = False
             try:
@@ -905,6 +961,13 @@ class Engine:
                 self._discard_scan(det, context, invalid)
                 outcome = "stale"
                 return None
+            if (getattr(self, "state", {}).get("offer") or {}).get("manual_slots"):
+                with self._lock:
+                    current = self.state.get("offer")
+                    if current and current.get("manual_slots") and not self._offer_visual_current(current):
+                        # Even a low-match batch can show that an unread card changed.
+                        self._mask_offer_columns(tuple(i in current["manual_slots"]
+                                                       for i in range(len(current["slots"]))), context)
             if offer is not None:
                 offer = replace(offer, trace={"scan": sequence, "path": "full" if full else "strip",
                     "reason": reason, "started": started, "captured": captured, "finished": finished,
@@ -990,7 +1053,8 @@ class Engine:
             before = tuple(current.get("pending_columns") or (False,) * len(current["slots"]))
             if len(pending) != len(before):
                 return  # 三选一和四选一之间切换：列号对不上，不按列遮
-            masked = tuple(a or b for a, b in zip(before, pending))
+            manual = current.get("manual_slots", {}) if any(pending) else {}
+            masked = tuple(a or b or i in manual for i, (a, b) in enumerate(zip(before, pending)))
             if tuple(before) != masked:
                 self._evaluation_revision += 1  # 在途重算不能把旧可见状态带回来。
                 current["pending_columns"] = masked
@@ -1013,9 +1077,15 @@ class Engine:
                 self.state.update(offer=None, evaluation=None)
                 return
             slots = list(offer.slots)
-            if prev and prev.get("corrected") and len(prev["slots"]) == len(slots):
-                slots = [s or p for s, p in zip(slots, prev["slots"])]
-            if prev and prev["slots"] == slots:
+            raw = tuple(slots)
+            same_group = bool(prev and tuple(prev.get("ocr_slots", prev["slots"])) == raw
+                              and prev.get("visual_revision") == offer.visual_revision)
+            stable = same_group and not any(offer.pending_columns) and not any(prev.get("pending_columns", ()))
+            overrides = prev.get("manual_slots", {}) if stable else {}
+            for i, aid in overrides.items():
+                slots[i] = aid
+            if (same_group and prev["slots"] == slots and prev.get("manual_slots", {}) == overrides
+                    and not (any(prev.get("pending_columns", ())) and not any(offer.pending_columns))):
                 if tuple(prev.get("pending_columns", ())) != tuple(offer.pending_columns):
                     self._evaluation_revision += 1
                 # 卡片内容不变也可能移动或切换分辨率：保留评分，更新绘制坐标。
@@ -1033,7 +1103,11 @@ class Engine:
             unread_since = [None if s else (before[i] if i < len(before) and before[i] is not None
                                             and prev and not prev["slots"][i] else now)
                             for i, s in enumerate(slots)]
-            next_offer = {"slots": slots, "texts": offer.texts, "scores": offer.scores,
+            if not same_group or any(offer.pending_columns) or any((prev or {}).get("pending_columns", ())):
+                self._offer_id = getattr(self, "_offer_id", 0) + 1
+            next_offer = {"slots": slots, "ocr_slots": raw, "manual_slots": overrides,
+                          "offer_id": getattr(self, "_offer_id", 0), "visual_revision": offer.visual_revision,
+                          "texts": offer.texts, "scores": offer.scores,
                           "boxes": offer.boxes, "at": offer.at, "padded": offer.padded,
                           "source": offer.source, "observation": offer.observation,
                           "unread_since": unread_since, "pending_columns": offer.pending_columns,
@@ -1048,11 +1122,16 @@ class Engine:
                      trace["capture_ms"], trace["work_ms"], (published-trace["finished"])*1000,
                      (published-trace["started"])*1000, (published-trace["captured"])*1000)
 
-    def _reevaluate(self, next_offer: dict | None = None) -> dict | None:
+    def _reevaluate(self, next_offer: dict | None = None, *, expected_offer=None) -> dict | None:
         with self._lock:
+            previous = self.state.get("offer")
+            if expected_offer is not None and (previous is not expected_offer
+                    or any(previous.get("pending_columns", ())) or not self._offer_visual_current(previous)):
+                # OCR can mark this same offer pending after correction validation.
+                # Do not let the correction's older copy expose a rerolled column.
+                return None
             self._evaluation_revision += 1
             revision = self._evaluation_revision
-            previous = self.state.get("offer")
             offer = next_offer if next_offer is not None else previous
             hid = self.state.get("hero_id")
             slots = list(offer["slots"]) if offer else None
@@ -1071,7 +1150,8 @@ class Engine:
                     or self.state.get("offer") is not previous or self.state.get("hero_id") != hid
                     or (next_offer is not None and self.state["phase"] != "ingame")
                     or (context and context[0] != getattr(self, "_scan_epoch", 0))
-                    or offer["slots"] != slots):
+                    or offer["slots"] != slots
+                    or (expected_offer is not None and not self._offer_visual_current(offer))):
                 return None
             self.state.update(offer=offer, evaluation=ev)
         key = (hid, tuple(slots))

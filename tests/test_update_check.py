@@ -26,9 +26,9 @@ class FakeSignal:
 class FakeWorker:
     started = []
 
-    def __init__(self, mode, info=None, parent=None, strict=False, data_sync=None):
-        self.mode, self.strict, self.running, self.data_sync = mode, strict, False, data_sync
-        self.found, self.uptodate, self.failed, self.finished, self.data_done, self.cloud = (FakeSignal() for _ in range(6))
+    def __init__(self, mode, info=None, parent=None, strict=False):
+        self.mode, self.strict, self.running = mode, strict, False
+        self.found, self.uptodate, self.failed, self.finished, self.cloud = (FakeSignal() for _ in range(5))
 
     def start(self):
         FakeWorker.started.append(self)
@@ -72,8 +72,6 @@ def _win():
     )
     win.check_update = lambda manual=False: MainWindow.check_update(win, manual)
     win._retire_when_done = lambda attr, worker: MainWindow._retire_when_done(win, attr, worker)
-    win._sync_data_now = lambda: "统计数据已是最新。"
-    win._data_line = lambda: MainWindow._data_line(win)
     win._apply_cloud = lambda cfg: None
     win._in_game = lambda: False
     win._toast = lambda t: MainWindow._toast(win, t)
@@ -117,11 +115,10 @@ def test_manual_check_reports_every_outcome(boxes, monkeypatch):
     win, shown = _win()
     win.check_update(manual=True)
     w = FakeWorker.started[-1]
-    assert w.strict and not win.btn_check.enabled and w.data_sync  # 手动检查顺带同步统计数据
-    w.data_done.emit(w.data_sync())
+    assert w.strict and not win.btn_check.enabled  # 手动检查只查软件
     w.uptodate.emit()
     w.finished.emit()
-    assert "最新版本" in boxes[-1] and "统计数据已是最新" in boxes[-1] and win.btn_check.enabled
+    assert "最新版本" in boxes[-1] and "统计数据" not in boxes[-1] and win.btn_check.enabled
     assert win._worker is None and w.deleted  # 查完就删线程对象，不留在主窗口下
 
     win.check_update(manual=True)

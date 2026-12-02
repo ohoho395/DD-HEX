@@ -160,6 +160,8 @@ def test_data_refresh_during_offer_preserves_published_tracking(tmp_path, monkey
             configure({"aliases": {"1": ["云控名字"]}})
 
     store.refresh = refresh
+    engine._lock = threading.RLock()
+    engine._data_refresh_requested = False
     engine._stop = threading.Event()
     engine._data_wake = SimpleNamespace(clear=lambda: None, wait=lambda _: engine._stop.set())
     engine._warm_up = engine._load_icons = lambda: None

@@ -15,10 +15,10 @@ import webbrowser
 from html import escape
 from importlib import resources
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout,
-                               QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QScrollArea,
+                               QHBoxLayout, QInputDialog, QKeySequenceEdit, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QScrollArea,
                                QPushButton, QSizePolicy, QSpinBox, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, DATA_HOMEPAGE, __version__, cloud, cloudsettings, i18n, logupload, patch, rank, recommend, update
@@ -27,8 +27,10 @@ from ..vision import window as win
 from ..data.public import BANDS, norm_band
 from . import autostart
 from .badgepos import POSITIONS as BADGE_POSITIONS, BadgePosPreview
-from . import desktop_style
-from .data_status import data_status_html, statistics_check_message, statistics_settings_text
+from . import desktop_style, dashboard
+from .dashboard_motion import ControlRing, Reveal
+from .bandpicker import BandPicker
+from .data_status import data_status_html, statistics_overview, statistics_settings_text
 from .herosearch import hero_completer
 
 # 云控强制设置时提示用的名字
@@ -125,7 +127,7 @@ class RankWorker(QThread):
 
 
 class UpdateWorker(QThread):
-    """后台线程：mode=check 查有没有新版本（手动检查时先同步统计数据，结果发 data_done）；
+    """后台线程：mode=check 仅检查软件版本；
     mode=download 先试增量更新（只下变了的文件，官网优先），不行再从 GitHub 下完整安装包；
     增量失败、安装包下不了或太慢、便携版要整包，都发 manual（原因, 网盘链接）让用户去网盘下载。
     strict=True（手动检查）时连不上会发 failed，没有新版本发 uptodate。"""
@@ -136,24 +138,17 @@ class UpdateWorker(QThread):
     patched = Signal(list, list)
     phase = Signal(str)  # 当前在做什么（检查更新文件 / 比对本机文件 / 下载更新 / 下载安装包）
     failed = Signal(str)
-    data_done = Signal(str)
     manual = Signal(str, dict)
     cloud = Signal(dict)
 
-    def __init__(self, mode: str, info: dict | None = None, parent=None, strict: bool = False, data_sync=None):
+    def __init__(self, mode: str, info: dict | None = None, parent=None, strict: bool = False):
         super().__init__(parent)
-        self.mode, self.info, self.strict, self.data_sync = mode, info, strict, data_sync
+        self.mode, self.info, self.strict = mode, info, strict
 
     def run(self):
         try:
             if self.mode == "check":
                 self.cloud.emit(cloud.refresh())
-                if self.data_sync:
-                    try:
-                        self.data_done.emit(self.data_sync())
-                    except Exception as e:
-                        logging.getLogger(__name__).warning("手动同步统计数据失败：%s", e)
-                        self.data_done.emit("统计数据这次没连上，稍后会自动再试。")
                 info = update.check(__version__, strict=self.strict)
                 if info:
                     self.found.emit(info)
@@ -219,7 +214,7 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(app_icon())
         self.resize(1080, 780)
         self.setPalette(desktop_style.palette())
-        self.setStyleSheet(desktop_style.STYLE)
+        self.setStyleSheet(desktop_style.STYLE + dashboard.stylesheet())
         self.setMinimumSize(360, 260)
 
         root = QWidget()
@@ -260,7 +255,15 @@ class MainWindow(QMainWindow):
         self.search.setMinimumWidth(85)
         self.search.setMaximumWidth(218)
         self.search.setClearButtonEnabled(True)
-        self.search.returnPressed.connect(self._search_pick)
+        self.search_action = self.search.addAction(dashboard.search_icon(), QLineEdit.LeadingPosition)
+        self.search_action.setText("搜索英雄")
+        self.search_action.triggered.connect(lambda: self.search.setFocus(Qt.ShortcutFocusReason))
+        # Accepting the highlighted completion with Enter emits both signals.
+        # Submit the final edit text once, after Qt has inserted the completion.
+        self._submit_search = QTimer(self.search)
+        self._submit_search.setSingleShot(True)
+        self._submit_search.timeout.connect(self._search_pick)
+        self.search.returnPressed.connect(self._submit_search.start)
         head.addWidget(self.search, 2)
         focus_search = QAction(self)
         focus_search.setShortcut(QKeySequence.StandardKey.Find)
@@ -320,7 +323,18 @@ class MainWindow(QMainWindow):
         sc = QFrame()
         scl = QVBoxLayout(sc)
         scl.setContentsMargins(3, 0, 3, 0)
-        scl.addWidget(self.status)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.status, 1)
+        self.btn_refresh_data = QPushButton("刷新数据")
+        self.btn_refresh_data.setObjectName("homeRefresh")
+        self.btn_refresh_data.setToolTip("只检查统计数据，不检查或安装软件")
+        self.btn_refresh_data.clicked.connect(self._request_data_refresh)
+        status_row.addWidget(self.btn_refresh_data)
+        scl.addLayout(status_row)
+        self.statistics_status = QLabel()
+        self.statistics_status.setWordWrap(True)
+        self.statistics_status.setTextFormat(Qt.PlainText)
+        scl.addWidget(self.statistics_status)
         self.data_progress = _progress_bar()  # 下载统计数据时显示
         scl.addWidget(self.data_progress)
 
@@ -358,8 +372,9 @@ class MainWindow(QMainWindow):
         self.hero_rate.hide()
         summary.addWidget(self.hero_rate)
         summary.addWidget(QLabel("参考分段"))
-        self.band_box = QComboBox()
+        self.band_box = BandPicker()
         self.band_box.setAccessibleName("参考分段")
+        self.band_box.setToolTip("选择统计使用的参考分段。本期缺少分段数据时，使用全部样本。")
         for code, label in BAND_CHOICES:
             self.band_box.addItem(label, code)
         self.band_box.setCurrentIndex(max(0, self.band_box.findData(engine.settings.data_band or "")))
@@ -382,7 +397,10 @@ class MainWindow(QMainWindow):
         self.choice_grid = QGridLayout(self.hero_choices)
         self.choice_grid.setContentsMargins(0, 0, 0, 0)
         self._choices_revision = None
-        hero_body.addWidget(self.hero_choices)
+        self._choice_buttons = []
+        self._choice_columns = 0
+        self.dashboard = dashboard.Dashboard(self.hero_choices)
+        hero_body.addWidget(self.dashboard)
         hero_body.addWidget(self.tab_hero, 1)
         # 出装、加点很长：放进滚动区，不然标签页按最高的一页定高度，选了英雄后设置页的「检查更新」被挤出窗口
         w1_scroll = QScrollArea()
@@ -402,7 +420,7 @@ class MainWindow(QMainWindow):
         l2.addWidget(self.offer_advice)
         grid = QGridLayout()
         grid.setSpacing(8)
-        self.offer_cards, self.offer_frames = [], []
+        self.offer_cards, self.offer_frames, self.offer_corrections = [], [], []
         for i in range(4):  # 第 4 格只在四选一时显示
             lab = QLabel()
             lab.setTextFormat(Qt.RichText)
@@ -414,6 +432,11 @@ class MainWindow(QMainWindow):
             card_layout = QVBoxLayout(fr)
             card_layout.setContentsMargins(13, 12, 13, 12)
             card_layout.addWidget(lab)
+            fix = QPushButton("搜索纠错")
+            fix.setAccessibleName(f"手动纠正第 {i + 1} 张卡")
+            fix.clicked.connect(lambda _checked=False, index=i: self._correct_offer_card(index))
+            card_layout.addWidget(fix)
+            self.offer_corrections.append(fix)
             grid.addWidget(fr, 0, i)
             fr.setVisible(i < 3)
             self.offer_cards.append(lab)
@@ -422,7 +445,7 @@ class MainWindow(QMainWindow):
         btns = QHBoxLayout()
         b1 = QPushButton("重新识别")
         b1.setObjectName("primary")
-        b1.clicked.connect(self.engine.rescan)
+        b1.clicked.connect(self._rescan_offer)
         b2 = QPushButton("重新校准卡片位置")
         b2.clicked.connect(self._recalibrate)
         btns.addWidget(b1)
@@ -454,10 +477,146 @@ class MainWindow(QMainWindow):
         viewport.setWidget(root)
         self.setCentralWidget(viewport)
 
+        self._more_menu = menu
+        self.motion_action = menu.addAction("减少动态效果（本次运行）")
+        self.motion_action.setCheckable(True)
+        self.motion_action.setChecked(self.dashboard.reduced)
+        self.band_box.set_reduced_motion(self.dashboard.reduced)
+        self.motion_action.toggled.connect(self._set_reduced_motion)
+        self._view_fades = [Reveal(w) for w in (self.dashboard.title, self.offer_advice, settings_title, self.hero_label)]
+        self._control_rings = [ControlRing(w, self.dashboard) for w in
+                               (self.search, self.band_box, self.btn_refresh_data, more, *self.navigation.buttons())]
+        self._more_button = more
+        self._page_body = hero_body
+        self._hero_band, self._footer, self._toolbar = hc, sc, toolbar
+        self._home_active = None
+        self._home_focus_order = []
+        self._empty_home = True
+        # Keep one instance of each shared control, with its original signals,
+        # completer, focus behavior and current value in either layout.
+        shared = [(head, self.navigation.button(0), self.dashboard.navigation, 0),
+                  (head, self.navigation.button(2), self.dashboard.navigation, 1),
+                  (head, self.navigation.button(1), self.dashboard.tools, 1)]
+        for button in self.navigation.buttons():
+            button.installEventFilter(self)
+        shared.extend([
+            (head, self.search, self.dashboard.tools, 0),
+            (head, more, self.dashboard.brand_row, self.dashboard.brand_row.count()),
+            (head, self.btn_comm, self.dashboard.brand_row, self.dashboard.brand_row.count()),
+            (summary, self.band_box, self.dashboard.filter_row, 1),
+            (status_row, self.btn_refresh_data, self.dashboard.action_row, 2),
+            (scl, self.data_progress, self.dashboard.progress_box, 1),
+        ])
+        self._shared_controls = [(old, old.indexOf(w), old.stretch(old.indexOf(w)), w, dest, index)
+                                 for old, w, dest, index in shared]
+        self.tabs.currentChanged.connect(self._sync_home_layout)
+        self._sync_home_layout()
+        self.tabs.currentChanged.connect(self._reveal_page)
+        self.band_box.currentIndexChanged.connect(self._band_display_changed)
+
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(1000)
         self.refresh()
+
+    def _set_reduced_motion(self, reduced):
+        self.dashboard.reduced = reduced
+        self.band_box.set_reduced_motion(reduced)
+        for fade in (*self._view_fades, self.dashboard.status_fade, self.dashboard.band_fade):
+            fade.finish()
+        for ring in self._control_rings:
+            ring.sync()
+
+    def _reveal_page(self, *_):
+        index = self.tabs.currentIndex()
+        active = 3 if index == 0 and not self._home_active else index
+        for i, fade in enumerate(self._view_fades):
+            if i == active:
+                fade.reveal(self.dashboard.reduced)
+            else:
+                fade.finish()
+
+    def _band_display_changed(self):
+        if self._home_active:
+            self.refresh()
+
+    def _sync_home_layout(self, *_):
+        home = self.tabs.currentIndex() == 0 and self._empty_home
+        if home == self._home_active:
+            return
+        focus = self.focusWidget()
+        self._home_active = home
+        root = self.centralWidget().widget()
+        page = self.tabs.widget(0).widget()
+        scroll = self.tabs.widget(0)
+        for w, name in ((root, "homeDesktop" if home else "desktop"),
+                        (page, "homePage" if home else "page"),
+                        (scroll, "homeScroll" if home else ""),
+                        (self.tabs, "homeTabs" if home else ""),
+                        (self._more_menu, "homeMore" if home else ""),
+                        (scroll.verticalScrollBar(), "homeScrollBar" if home else ""),
+                        (self.centralWidget().verticalScrollBar(), "homeScrollBar" if home else "")):
+            w.setObjectName(name)
+            w.style().unpolish(w)
+            w.style().polish(w)
+        root.setMinimumWidth(0 if home else 640)
+        self.tabs.setSizePolicy(QSizePolicy.Ignored if home else QSizePolicy.Expanding, QSizePolicy.Expanding)
+        margins = (0, 0, 0, 0) if home else (18, 14, 18, 14)
+        self._page_body.setContentsMargins(*margins)
+        self._toolbar.setVisible(not home)
+        self._hero_band.setVisible(not home)
+        self._footer.setVisible(not home and self.tabs.currentIndex() != 2)
+        self.dashboard.setVisible(home)
+        self.tab_hero.setVisible(not home)
+        # Insert in the previous relative order, including the toolbar's stretches.
+        for old, pos, stretch, widget, dest, index in sorted(self._shared_controls, key=lambda row: row[1]):
+            if home:
+                dest.insertWidget(min(index, dest.count()), widget)
+            else:
+                old.insertWidget(pos, widget, stretch)
+            widget.show()
+        self._show_primary()
+        offer = self.navigation.button(1)
+        offer.setObjectName("homeOffer" if home else "toolbarNav")
+        offer.style().unpolish(offer)
+        offer.style().polish(offer)
+        self.band_box.setObjectName("homeBand" if home else "")
+        self.band_box.style().unpolish(self.band_box)
+        self.band_box.style().polish(self.band_box)
+        popup = self.band_box.view().window()
+        popup.setObjectName("homeGroupPopup" if home else "")
+        popup.setStyleSheet(dashboard.POPUP_STYLE if home else "")
+        if self.search.completer():
+            self.search.completer().popup().setStyleSheet(dashboard.POPUP_STYLE if home else desktop_style.STYLE)
+        self.search_action.setVisible(home)
+        self.search.setMaximumWidth(16777215 if home else 218)
+        self.dashboard.tools.setStretch(0, 1)
+        self.data_progress.setVisible(bool(getattr(self.engine.store, "sync_progress", None)))
+        if home:
+            self._fit_home(self.width())
+            self.dashboard.place_choices()
+            self._home_tab_order()
+        else:
+            self.search.setPlaceholderText("搜索英雄")
+            self._page_body.insertWidget(0, self.hero_choices)
+        self.hero_choices.setVisible(self._empty_home)
+        self.centralWidget().verticalScrollBar().setValue(0)
+        scroll.verticalScrollBar().setValue(0)
+        if focus and focus.isVisibleTo(self) and focus.isEnabled():
+            focus.setFocus(Qt.OtherFocusReason)
+
+    def _fit_home(self, width):
+        self.search.setPlaceholderText("名字或拼音" if width < 400 else "英雄名、拼音或外号")
+        self.dashboard.fit(width)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if getattr(self, "_home_active", False):
+            focus = self.focusWidget()
+            self._fit_home(event.size().width())
+            self._arrange_hero_choices(self.dashboard.choice_columns(event.size().width()))
+            if focus and self.hero_choices.isAncestorOf(focus) and focus.isVisibleTo(self):
+                focus.setFocus(Qt.OtherFocusReason)
 
     # ---------- 设置 ----------
 
@@ -647,7 +806,7 @@ class MainWindow(QMainWindow):
         self.about_data.setStyleSheet("color:#b3b3b3")
         self.about_data.setWordWrap(True)
         cv.addWidget(self.about_data)
-        self.btn_check = QPushButton("检查更新")
+        self.btn_check = QPushButton("检查软件更新")
         self.btn_check.setObjectName("primary")
         self.btn_check.setMinimumWidth(120)
         self.btn_check.setMinimumHeight(34)
@@ -810,8 +969,7 @@ class MainWindow(QMainWindow):
             finally:
                 self._popup_open = False
             if ask == QMessageBox.Yes:
-                st = self.engine.store
-                threading.Thread(target=lambda: st.sync_data(force=True, manual=True), daemon=True).start()
+                self.engine.request_data_refresh()
 
     @staticmethod
     def _check_interval_ms() -> int:
@@ -1037,57 +1195,58 @@ class MainWindow(QMainWindow):
             if manual:
                 QMessageBox.information(self, "检查更新", "正在检查或下载更新，请稍候。")
             return
-        self._data_msg = ""
-        self._worker = UpdateWorker("check", parent=self, strict=manual,
-                                    data_sync=self._sync_data_now if manual else None)
+        self._worker = UpdateWorker("check", parent=self, strict=manual)
         self._worker.found.connect(lambda info: self._update_found(info, manual))
         self._worker.cloud.connect(self._apply_cloud)
         if manual:
             self.btn_check.setEnabled(False)
             self.btn_check.setText("检查中…")
-            self._worker.data_done.connect(lambda m: setattr(self, "_data_msg", m))
             self._worker.uptodate.connect(lambda: QMessageBox.information(
                 self, "检查更新", (f"软件已是最新版本（{__version__}）。" if update.enabled()
-                                    else "未配置独立软件更新源，未检查软件版本。") + self._data_line()))
+                                    else "未配置独立软件更新源，未检查软件版本。")))
             self._worker.failed.connect(self._check_failed)
             self._worker.finished.connect(lambda: (self.btn_check.setEnabled(True),
-                                                   self.btn_check.setText("检查更新")))
+                                                   self.btn_check.setText("检查软件更新")))
         self._retire_when_done("_worker", self._worker)
         self._worker.start()
 
-    def _sync_data_now(self) -> str:
-        """仅在用户开启统计更新时检查，并返回实际处理状态。"""
-        st = self.engine.store
-        opted_in = self.engine.settings.check_data_updates
-        changed = st.sync_data(force=True, manual=True) if opted_in else False
-        if changed:
-            self._shown_note = (getattr(st, "data_note", None) or {}).get("id")
-        ds = st.dataset
-        status = {"data_check_state": (getattr(st, "sync_state", "updated" if changed else "never_checked")
-                                        if opted_in else "disabled"),
-                  "dataset_patch": ds.patch if ds else None,
-                  "dataset_snapshot": ds.snapshot_at if ds else None}
-        msg = statistics_check_message(status)
-        if not opted_in:
-            return msg
-        # 官方资料（英雄、海克斯、装备、召唤师技能）平时按云控间隔查（可能 30 天一次），按钮上也马上查一次。
-        # 只在换上新一版时多说一句；没变化、连不上都不提，免得多一行看不懂的话
-        if hasattr(st, "sync_official"):
-            try:
-                if st.sync_official(force=True):
-                    rev = st.official.status().get("official_revision")
-                    msg += f"\n官方资料已更新（第 {rev} 版）。"
-            except Exception:
-                logging.getLogger(__name__).exception("检查官方资料出错")
-        return msg
+    def _request_data_refresh(self):
+        if not self.engine.settings.check_data_updates:
+            answer = QMessageBox.question(
+                self, "仅刷新一次",
+                "本次会连接 GitHub 的公开统计仓库，不会开启自动刷新，也不会上传游戏数据。继续吗？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+        self.engine.request_data_refresh()
+        self.refresh()
 
-    def _data_line(self) -> str:
-        msg = getattr(self, "_data_msg", "")
-        return f"\n{msg}" if msg else ""
+    def _rescan_offer(self):
+        self.engine.rescan()
+        self.refresh()
+
+    def _correct_offer_card(self, index):
+        offer = self.engine.snapshot().get("offer") or {}
+        slots = offer.get("slots", ())
+        if index >= len(slots) or any(offer.get("pending_columns", ())):
+            return
+        expected = offer.get("offer_id"), tuple(offer.get("ocr_slots", slots))
+        names = {f"{row['name']}（{aid}）": aid for aid, row in self.engine.store.augments.items()
+                 if row.get("name")}
+        text, ok = QInputDialog.getItem(
+            self, f"纠正第 {index + 1} 张卡", "输入名称搜索，选择匹配的海克斯：",
+            sorted(names), 0, True)
+        if not ok:
+            return
+        if text not in names:
+            QMessageBox.information(self, "搜索纠错", "没有匹配的名称，请从列表中选一项。")
+        elif not self.engine.correct_slot(index, names[text], expected):
+            QMessageBox.information(self, "搜索纠错", "卡片已变化，没有应用旧结果。请重新识别后再试。")
+        self.refresh()
 
     def _check_failed(self, msg: str):
         logging.getLogger(__name__).warning("检查更新失败：%s", msg)
-        box = QMessageBox(QMessageBox.Warning, "检查更新", "检查更新失败，请稍后再试。" + self._data_line(), parent=self)
+        box = QMessageBox(QMessageBox.Warning, "检查更新", "检查更新失败，请稍后再试。", parent=self)
         page = update.download_page()
         b_site = box.addButton("独立版本发布页", QMessageBox.ActionRole) if page else None
         box.addButton("关闭", QMessageBox.RejectRole)
@@ -1115,7 +1274,6 @@ class MainWindow(QMainWindow):
         if manual:
             ask = QMessageBox.question(self, "检查更新", f"有新版本 {info['version']}（当前 {__version__}）。"
                                        + (f"\n\n{info['notes']}" if info.get("notes") else "")
-                                       + (f"\n\n{self._data_msg}" if getattr(self, "_data_msg", "") else "")
                                        + "\n\n现在更新吗？")
             if ask == QMessageBox.Yes:
                 if self._worker:
@@ -1209,38 +1367,87 @@ class MainWindow(QMainWindow):
         if self._names or not heroes:
             return
         comp, self._names = hero_completer(self.engine.store, self)
-        comp.activated.connect(lambda text: (self.engine.set_hero(self._names.get(text, text)), self.search.clear()))
         comp.popup().setPalette(self.palette())
-        comp.popup().setStyleSheet(desktop_style.STYLE)
+        comp.popup().setStyleSheet(dashboard.POPUP_STYLE if self._home_active else desktop_style.STYLE)
         self.search.setCompleter(comp)
+        comp.activated[str].connect(lambda _text: self._submit_search.start())
 
     def _show_hero_choices(self, data, show):
         self.hero_choices.setVisible(show)
         if not show:
             return
-        revision = data.get("dataset_revision"), data.get("band_effective")
-        if self._choices_revision == revision:
-            return
+        columns = self.dashboard.choice_columns(self.width()) if self._home_active else 3
         store = self.engine.store
         rows = (store.ranks or {}).get("heroes") or {}
-        if not rows:
+        revision = data.get("dataset_revision"), data.get("band_effective"), bool(rows), bool(store.heroes)
+        if self._choices_revision == revision:
+            self._arrange_hero_choices(columns)
             return
         self._choices_revision = revision
         while self.choice_grid.count():
-            self.choice_grid.takeAt(0).widget().deleteLater()
-        heading = QLabel("常见英雄")
-        heading.setObjectName("sectionName")
-        heading.setToolTip("按当前统计样本中的场次排序")
-        self.choice_grid.addWidget(heading, 0, 0, 1, 3)
-        choices = sorted(rows, key=lambda key: -(rows[key].get("games") or 0))
-        for i, key in enumerate([k for k in choices if k in store.heroes][:6]):
+            previous = self.choice_grid.takeAt(0).widget()
+            previous.hide()
+            previous.deleteLater()
+        self._choice_columns = 0
+        self._choice_buttons.clear()
+        choices = sorted((key for key in rows if key in store.heroes),
+                         key=lambda key: -(rows[key].get("games") or 0))[:6]
+        self._choices_heading = QLabel("常见英雄" if choices else "暂无英雄样本", self.hero_choices)
+        self._choices_heading.setObjectName("sectionName")
+        self._choices_heading.setToolTip("按当前统计样本中的场次排序")
+        if not choices:
+            self.choice_grid.addWidget(self._choices_heading, 0, 0, 1, columns)
+            if self._home_active:
+                self._home_tab_order()
+            return
+        for key in choices:
             hero = store.heroes[key]
-            btn = QPushButton(hero["name"])
+            btn = QPushButton(hero["name"], self.hero_choices)
             btn.setObjectName("heroChoice")
-            btn.setIcon(QIcon(desktop_style.portrait(hero.get("alias") or "")))
-            btn.setIconSize(QSize(36, 36))
+            btn.setIcon(dashboard.hero_icon(desktop_style.portrait(hero.get("alias") or "")))
+            btn.setIconSize(QSize(30, 30))
             btn.clicked.connect(lambda checked=False, hid=key: self.engine.set_hero(hid))
-            self.choice_grid.addWidget(btn, 1 + i // 3, i % 3)
+            self._choice_buttons.append(btn)
+        self._arrange_hero_choices(columns)
+
+    def _arrange_hero_choices(self, columns):
+        if not self._choice_buttons or self._choice_columns == columns:
+            return
+        self._choice_columns = columns
+        self.choice_grid.addWidget(self._choices_heading, 0, 0, 1, columns)
+        for index, button in enumerate(self._choice_buttons):
+            self.choice_grid.addWidget(button, 1 + index // columns, index % columns)
+        if self._home_active:
+            self._home_tab_order()
+
+    def _home_tab_order(self):
+        ordered = [self._more_button, self.btn_comm, self.navigation.button(0), self.navigation.button(2),
+                   self.search, self.navigation.button(1), *self._choice_buttons,
+                   self.band_box, self.btn_refresh_data]
+        self._home_focus_order = ordered
+        for first, second in zip(ordered, ordered[1:]):
+            QWidget.setTabOrder(first, second)
+
+    def focusNextPrevChild(self, forward):
+        if getattr(self, "_home_active", False):
+            controls = [w for w in self._home_focus_order if w.isVisibleTo(self) and w.isEnabled()]
+            focus = self.focusWidget()
+            if focus in controls:
+                controls[(controls.index(focus) + (1 if forward else -1)) % len(controls)].setFocus(
+                    Qt.TabFocusReason if forward else Qt.BacktabFocusReason)
+                return True
+        return super().focusNextPrevChild(forward)
+
+    def eventFilter(self, watched, event):
+        if (getattr(self, "_home_active", False) and event.type() == QEvent.KeyPress
+                and event.key() in (Qt.Key_Left, Qt.Key_Right) and not event.modifiers()
+                and watched in self.navigation.buttons()):
+            step = 1 if event.key() == Qt.Key_Right else -1
+            target = self.navigation.button((self.navigation.id(watched) + step) % 3)
+            target.click()
+            target.setFocus(Qt.OtherFocusReason)
+            return True
+        return super().eventFilter(watched, event)
 
     def _search_pick(self):
         t = self.search.text().strip()
@@ -1273,7 +1480,27 @@ class MainWindow(QMainWindow):
         snap = self.engine.snapshot()
         self._ensure_completer()
         dd = snap.get("data", {})
+        self._empty_home = (snap.get("phase") != "ingame" and
+                            not any(snap.get(key) for key in ("hero_id", "champ_select", "candidates")))
+        self.navigation.button(0).setText("首页" if self._empty_home else "英雄资料")
+        was_home = self._home_active
+        self._sync_home_layout()
+        if self.tabs.currentIndex() == 0 and was_home != self._home_active:
+            self._reveal_page()
         v = snap.get("vision", {})
+        if self._home_active:
+            session = PHASE_CN.get(snap.get("phase"), "等待游戏启动")
+            if snap.get("phase") or v.get("status") not in (None, "idle"):
+                session += "  ·  识别" + VISION_CN.get(v.get("status"), "待机")
+            if v.get("blank"):
+                session += "  ·  游戏可能是全屏模式，请使用无边框或窗口模式。"
+            if dd.get("event_fallback") and dd.get("event_label"):
+                session += f"  ·  {dd['event_label']}样本暂缺，使用常规样本"
+            if dd.get("error"):
+                session += "  ·  官方资料获取失败"
+            elif dd.get("patch") and dd.get("patch") != dd.get("dataset_patch"):
+                session += f"  ·  官方资料版本 {dd['patch']}"
+            self.dashboard.display(dd, self.engine.settings.check_data_updates, session)
         self.status.setText(
             f"{PHASE_CN.get(snap.get('phase'), snap.get('phase'))}　·　"
             f"识别{VISION_CN.get(v.get('status'), v.get('status'))}"
@@ -1282,6 +1509,12 @@ class MainWindow(QMainWindow):
         if hasattr(self, "about_data"):
             self.about_data.setText(statistics_settings_text(
                 dd, enabled=self.engine.settings.check_data_updates, update_source=update.download_page()))
+        if hasattr(self, "statistics_status"):
+            self.statistics_status.setText(statistics_overview(dd, self.engine.settings.check_data_updates))
+            checking = dd.get("data_check_state") in ("queued", "checking")
+            self.btn_refresh_data.setEnabled(not checking)
+            self.btn_refresh_data.setText("等待刷新" if dd.get("data_check_state") == "queued"
+                                          else "刷新中…" if checking else "刷新数据")
         dp = dd.get("data_progress")
         if dp:
             show_progress(self.data_progress, "统计数据更新中", dp.get("done"), dp.get("total"))
@@ -1342,19 +1575,23 @@ class MainWindow(QMainWindow):
         elif not d:
             self._panel_hero = None
             self.tab_hero.setText("<span style='color:#b3b3b3'>还没有选英雄。点击头像或搜索名字查看出装与加点。</span>")
-        self._render_offer(snap.get("evaluation"), show_win,
-                           (snap.get("offer") or {}).get("pending_columns"))
+        offer = snap.get("offer") or {}
+        self._render_offer(snap.get("evaluation"), show_win, offer.get("pending_columns"),
+                           offer.get("manual_slots"))
 
     def _hero_html(self, d, show_win) -> str:
         from .desktop_content import hero_html
         return hero_html(d, self.engine.icons, show_win, self.engine.settings.reliable_games, compact=self.width() < 900)
 
-    def _render_offer(self, ev, show_win, pending=None):
+    def _render_offer(self, ev, show_win, pending=None, manual=None):
         from .desktop_content import offer_html
         slots = (ev or {}).get("slots") or []
         waiting = any(pending or ())
         frames = getattr(self, "offer_frames", ())
+        fixes = getattr(self, "offer_corrections", ())
         for i, lab in enumerate(self.offer_cards):
+            if i < len(fixes):
+                fixes[i].setEnabled(i < len(slots) and not waiting)
             if i < len(frames):
                 frame = frames[i]
                 frame.setVisible(i < len(slots))
@@ -1374,7 +1611,10 @@ class MainWindow(QMainWindow):
                 lab.setText("<span style='color:#b3b3b3'>识别中…</span>")
                 lab.setToolTip("")
                 continue
-            lab.setText(offer_html(row, show_win))
+            text = offer_html(row, show_win)
+            if manual and i in manual:
+                text += "<br><span style='color:#b3b3b3'>手动纠正 · 仅当前卡组</span>"
+            lab.setText(text)
             lab.setToolTip("\n".join(row.get("reasons") or []) if show_win else "")
         if not ev:
             self.offer_advice.setText("<span style='color:#b3b3b3'>未在选海克斯</span>")
@@ -1426,7 +1666,9 @@ class Tray(QSystemTrayIcon):
         self.act_overlay.toggled.connect(self._toggle_overlay)
         m.addAction(self.act_overlay)
         m.addAction("重新识别", engine.rescan)
-        m.addAction("检查更新", lambda: (window.show_and_raise(), window.check_update(manual=True)))
+        m.addAction("刷新数据", lambda: (window.show_and_raise(), window.tabs.setCurrentIndex(0),
+                                      window._request_data_refresh()))
+        m.addAction("检查软件更新", lambda: (window.show_and_raise(), window.check_update(manual=True)))
         self.messageClicked.connect(window.show_and_raise)
         self.act_auto = QAction("开机自动启动", m, checkable=True)
         self.act_auto.setChecked(autostart.is_enabled())

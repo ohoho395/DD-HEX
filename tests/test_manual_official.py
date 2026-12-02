@@ -1,8 +1,4 @@
-"""「检查更新」按钮也马上查官方资料（1.1.3）。"""
-import os
-from types import SimpleNamespace
-
-import pytest
+"""官方资料刷新独立于统计及软件版本。"""
 
 from lolhex.data.store import DataStore
 
@@ -36,22 +32,3 @@ def test_refresh_still_uses_interval(tmp_path):
 
 def test_sync_official_without_managed_official_does_nothing(tmp_path):
     assert DataStore(tmp_path).sync_official(force=True) is False
-
-
-@pytest.mark.parametrize("changed, extra", [(True, "官方资料已更新（第 2 版）"), (False, None)])
-def test_manual_check_message(changed, extra):
-    pytest.importorskip("PySide6.QtWidgets")
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from lolhex.ui.mainwindow import MainWindow
-
-    official = FakeOfficial(changed)
-    store = SimpleNamespace(sync_data=lambda **k: False, data_note=None, sync_error=None, sync_state="unchanged",
-                            dataset=SimpleNamespace(patch="16.21", snapshot_at="2026-10-26T11:41:58+08:00"),
-                            official=official)
-    store.sync_official = lambda force=False: DataStore.sync_official(
-        SimpleNamespace(official=official, _lock=__import__("threading").RLock(), _heroes={}, last_error=None), force)
-    fake = SimpleNamespace(engine=SimpleNamespace(store=store, settings=SimpleNamespace(check_data_updates=True)))
-    msg = MainWindow._sync_data_now(fake)
-    assert msg.startswith("已核对远端，当前统计无需更新（16.21 版本，样本截至 10-26）。")
-    assert official.calls == [True]
-    assert (extra in msg) if extra else ("官方资料" not in msg)

@@ -533,14 +533,16 @@ class PublicStore(DataStore):
         except OSError:
             log.info("统计数据检查时间暂未保存")
 
-    def sync_data(self, force: bool = False, manual: bool = False) -> bool:
+    def sync_data(self, force: bool = False, manual: bool = False, *, once: bool = False) -> bool:
         """Keep the bool activation API; sync_state reports what actually happened.
 
-        Default runtime sources always require opt-in, including manual checks.
+        Default runtime sources require persistent opt-in or an explicit one-shot request.
         In-game and already-running checks are deferred without claiming success.
         """
-        if self._default_sources and not self.check_updates:
-            self.sync_state = "disabled"
+        offline = self._default_sources and not self.check_updates and not once
+        if offline and not self._has_pending_data():
+            if manual:
+                self.sync_state = "disabled"
             return False
         if self.hold():
             self.sync_state = "staged" if self._has_pending_data() else "deferred"
@@ -551,13 +553,17 @@ class PublicStore(DataStore):
             return False
         try:
             changed_pending = self._activate_pending_data()
+            if offline:
+                if changed_pending:
+                    self.sync_state = "updated"
+                return changed_pending
             if not force and time.time() - self._last_sync < self.sync_every_s:
                 if changed_pending:
                     self.sync_state = "updated"
                 return changed_pending
             self._last_sync = time.time()
             self.sync_state = "checking"
-            if not self.check_updates and not manual:
+            if not self.check_updates and not manual and not once:
                 self._look_for_offer()
                 self.sync_state = "offer" if self.data_offer else "disabled"
                 return changed_pending
@@ -943,7 +949,8 @@ class PublicStore(DataStore):
                  dataset_mode_label=(ds.mode_label or ds.mode) if ds and ds.mode != "normal" else None,
                  event_label=(self.event or {}).get("label"), event_fallback=self.event_fallback,
                  data_updated_at=self.data_updated_at, sync_error=self.sync_error,
-                 data_check_state=("disabled" if self._default_sources and not self.check_updates else self.sync_state),
+                 data_check_state=("disabled" if self._default_sources and not self.check_updates
+                                   and self.sync_state == "never_checked" else self.sync_state),
                  data_last_checked_at=self.last_successful_check_at, data_check_source=self.last_check_source,
                  data_progress=self.sync_progress, data_note=self.data_note, data_offer=self.data_offer)
         return s

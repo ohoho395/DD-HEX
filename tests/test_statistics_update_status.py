@@ -9,12 +9,13 @@ from lolhex import distribution, update
 from lolhex.data import public
 from lolhex.data.public import PublicStore
 from lolhex.ui.data_status import data_status_html, statistics_check_message, statistics_settings_text
-from lolhex.ui.mainwindow import MainWindow
 
 
 def manual(store, enabled=True):
-    window = SimpleNamespace(engine=SimpleNamespace(store=store, settings=SimpleNamespace(check_data_updates=enabled)))
-    return MainWindow._sync_data_now(window)
+    if not enabled:
+        return statistics_check_message({"data_check_state": "disabled"})
+    store.sync_data(force=True, manual=True)
+    return statistics_check_message(store.status())
 
 
 def test_disabled_deferred_and_busy_do_not_claim_latest_or_touch_remote(tmp_path, monkeypatch):

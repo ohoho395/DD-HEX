@@ -125,6 +125,7 @@ class Offer:
     trace: dict | None = None  # 单调时钟诊断；不是卡片真实出现时刻，不进入 UI 状态。
     group_changed: bool = False  # 整组三选一正在换牌，暂不发布旧卡混合组
     pending_columns: tuple[bool, ...] = ()  # 旧身份留作确认基准，界面不再画该列旧分数；长度同 slots
+    visual_revision: int | None = None  # 标题画面变化；未匹配到 ID 的列换牌也不能沿用手动纠错。
 
     def __post_init__(self) -> None:
         n = len(self.slots)
@@ -191,6 +192,9 @@ class AugmentDetector:
         self._group_counts: list[int] = [0] * 3
         self._group_since = 0.0
         self._observation = 0
+        self.visual_revision = 0
+        self._visual_fps = None
+        self._visual_layout = None
         self._color_logged: set[tuple] = set()  # 记过日志的颜色冲突 (aid, 看到的颜色, 处置方式)，每种只记一次
         # 卡框颜色和资料稀有度对不上时怎么办（引擎按云控 color_check 每轮设）：
         # log 只记日志、照样按名字认（1.1.3 默认）；reject 名字不是一字不差就拒绝（1.1.2 做法加 #36）；off 不看颜色
@@ -258,6 +262,7 @@ class AugmentDetector:
         """离开对局时保留定位校准，丢弃上一局标题与待确认读数。"""
         with self._track_lock:
             self._last_fp = self._last_result = self._last_window = None
+            self._visual_fps = self._visual_layout = None
             self._idle_read_at = float("-inf")
             self._cells = [None] * self._n()
             self._stable = None
@@ -354,6 +359,16 @@ class AugmentDetector:
             yield lambda: self._write_calibration() if self._calibration_dirty else None
         finally:
             self._defer_calibration, self._calibration_dirty = False, False
+
+    def _title_revision(self, fingerprints, layout):
+        """Reuse title fingerprints to scope manual choices, independently of OCR IDs."""
+        with self._track_lock:
+            if (layout != self._visual_layout or self._visual_fps is None
+                    or any(fp_changed(old, new) for old, new in zip(self._visual_fps, fingerprints))):
+                self.visual_revision += 1
+                self._visual_fps = fingerprints
+                self._visual_layout = layout
+            return self.visual_revision
 
     # ---------- 1. 全区域扫描 ----------
 
@@ -453,8 +468,14 @@ class AugmentDetector:
         ox, oy = origin
         sboxes = [None if b is None else (b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy) for b in boxes]
         self._observation += 1
+        reference = (self.calibration if self.calibrated_for(W, H) and self._n() == count
+                     else Calibration.default(W, H, count=count))
+        title_boxes = reference.pixel_boxes(W, H)
+        revision = self._title_revision([fingerprint(frame[y0:y1, x0:x1])
+                                        for x0, y0, x1, y1 in title_boxes],
+                                       (W, H, tuple(title_boxes)))
         offer = Offer(slots, texts, scores, sboxes, padded=complete,
-                      source="full", observation=self._observation)
+                      source="full", observation=self._observation, visual_revision=revision)
         offer = self._stabilize(offer, [True] * count)
         log.debug("海克斯OCR source=full observation=%d raw=%r matches=%r scores=%r",
                   offer.observation, texts, slots, scores)
@@ -758,7 +779,9 @@ class AugmentDetector:
             self._cells = cells
             if any(fresh):
                 self._observation += 1
-            offer = Offer(slots, texts, scores, boxes, padded=True, source="strip", observation=self._observation)
+            revision = self._title_revision(fingerprints, (win.width, win.height, tuple(pb)))
+            offer = Offer(slots, texts, scores, boxes, padded=True, source="strip",
+                          observation=self._observation, visual_revision=revision)
             self._mark_display_pending(offer, fresh)
             garbled = sum(1 for i, read in enumerate(fresh) if read and not slots[i]
                           and len(texts[i].strip()) >= 2 and cells[i]["conf"] >= GARBLED_CONF)
