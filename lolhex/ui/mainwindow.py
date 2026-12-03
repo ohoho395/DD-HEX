@@ -609,7 +609,7 @@ class MainWindow(QMainWindow):
 
     def _fit_home(self, width):
         # Leave room for the Windows scrollbar and wider CJK font metrics.
-        gutter = 8 if width < 400 else 18
+        gutter = 3 if width < 380 else 8 if width < 400 else 18
         self.centralWidget().widget().layout().setContentsMargins(gutter, 12, gutter, 10)
         self.search.setPlaceholderText("名字或拼音" if width < 400 else "英雄名、拼音或外号")
         self.dashboard.fit(width)
