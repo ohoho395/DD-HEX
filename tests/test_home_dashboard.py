@@ -70,6 +70,23 @@ def test_home_primary_controls_visible_and_open_existing_pages(window):
     assert not w.dashboard.isVisible()
 
 
+def test_narrow_home_fits_with_vertical_scrollbar(window):
+    w, engine, app = window
+    show_dashboard(w, engine, app, 420)
+    scroll = w.tabs.widget(0)
+    w.resize(360, 480)
+    scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+    app.processEvents()
+    viewport = scroll.viewport()
+    assert scroll.verticalScrollBar().isVisible()
+    assert scroll.horizontalScrollBar().maximum() == 0
+    assert w.centralWidget().horizontalScrollBar().maximum() == 0
+    for widget in (w.search, w.navigation.button(1), *w._choice_buttons,
+                   w.dashboard.sample, w.dashboard.checked):
+        left = widget.mapTo(viewport, QPoint()).x()
+        assert 0 <= left and left + widget.width() <= viewport.width()
+
+
 @pytest.mark.parametrize("accept_with", ["mouse", "keyboard"])
 def test_home_search_submits_once_and_clears_completion_key(window, accept_with):
     w, engine, app = window

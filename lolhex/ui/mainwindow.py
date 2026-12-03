@@ -602,10 +602,15 @@ class MainWindow(QMainWindow):
         self.hero_choices.setVisible(self._empty_home)
         self.centralWidget().verticalScrollBar().setValue(0)
         scroll.verticalScrollBar().setValue(0)
+        if not home:
+            root.layout().setContentsMargins(18, 12, 18, 10)
         if focus and focus.isVisibleTo(self) and focus.isEnabled():
             focus.setFocus(Qt.OtherFocusReason)
 
     def _fit_home(self, width):
+        # Leave room for the Windows scrollbar and wider CJK font metrics.
+        gutter = 8 if width < 400 else 18
+        self.centralWidget().widget().layout().setContentsMargins(gutter, 12, gutter, 10)
         self.search.setPlaceholderText("名字或拼音" if width < 400 else "英雄名、拼音或外号")
         self.dashboard.fit(width)
 

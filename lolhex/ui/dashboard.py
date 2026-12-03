@@ -214,6 +214,8 @@ class Dashboard(QWidget):
         required = self.brand_row.minimumSize().width() + self.navigation.minimumSize().width() + self.header.spacing()
         self.header.setDirection(QBoxLayout.TopToBottom if width - 50 < required else QBoxLayout.LeftToRight)
         self.art.stacked_origin = width < 400
+        # Dates stay intact rather than forcing the whole page wider.
+        self.metrics.setDirection(QBoxLayout.TopToBottom if width < 400 else QBoxLayout.LeftToRight)
         self.art.set_origin(*self.art.origin_value)
         compact = width < 660
         gutter = max(0, (width - 996) // 2)
