@@ -225,7 +225,7 @@ class MainWindow(QMainWindow):
         self._themed_checkboxes: list = []
         self.setWindowTitle(f"{APP_NAME} v{__version__}")
         self.setWindowIcon(app_icon())
-        self.resize(860, 900)
+        self.resize(740, 940)
         self.setPalette(desktop_style.palette(self._theme))
         self.setStyleSheet(desktop_style.style_sheet(self._theme))
         self.setMinimumSize(360, 260)

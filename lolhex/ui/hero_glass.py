@@ -77,8 +77,8 @@ class HeroGlassView(QWidget):
         self._rarity_filter = "all"
         self._last_args = None
         self._root = QVBoxLayout(self)
-        self._root.setContentsMargins(2, 6, 2, 4)
-        self._root.setSpacing(18)
+        self._root.setContentsMargins(2, 4, 2, 4)
+        self._root.setSpacing(14)
 
     def set_theme(self, theme: str) -> None:
         resolved = desktop_style.normalize_theme(theme)
@@ -299,7 +299,7 @@ class HeroGlassView(QWidget):
         ]
         for a in rows[:8]:
             r = QHBoxLayout()
-            r.setContentsMargins(8, 5, 8, 5)
+            r.setContentsMargins(8, 3, 8, 3)
             r.setSpacing(10)
             r.addWidget(_Dot(_rarity_col(a.get("rarity"))))
             nm = QLabel(str(a["name"]))
