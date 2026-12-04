@@ -1,0 +1,125 @@
+"""Render real 0.2.0 PySide6 screenshots for README documentation on Windows."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from lolhex.config import Settings
+from lolhex.data.public import PublicStore
+from lolhex.engine import Engine
+from lolhex.ui import desktop_style, mainwindow, overlay
+
+
+def _settle(app: QApplication, rounds: int = 8) -> None:
+    for _ in range(rounds):
+        app.processEvents()
+
+
+def _compose_side_by_side(left: QPixmap, right: QPixmap, bg: QColor, pad: int = 24, gap: int = 20) -> QPixmap:
+    w = left.width() + right.width() + pad * 2 + gap
+    h = max(left.height(), right.height()) + pad * 2
+    canvas = QPixmap(w, h)
+    canvas.fill(bg)
+    with QPainter(canvas) as p:
+        p.drawPixmap(pad, pad, left)
+        p.drawPixmap(pad + left.width() + gap, pad, right)
+    return canvas
+
+
+def main() -> None:
+    out_dir = ROOT / "docs" / "liquid-glass"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    app = QApplication.instance() or QApplication([])
+    settings = Settings()
+    settings.theme = "dark"
+    desktop_style.apply_app_palette(app, "dark")
+
+    home = ROOT / "build" / "doc-shots-home"
+    home.mkdir(parents=True, exist_ok=True)
+    store = PublicStore(home / "data", check_updates=False, managed_official=False)
+    engine = Engine(settings, home=home, store=store)
+    engine.state.update(
+        hero_id="17",
+        hero_source="manual",
+        phase="ingame",
+        offer={"slots": ["1029", "2128", "1373"]},
+    )
+    engine._reevaluate()
+
+    ov = overlay.Overlay(engine)
+    ov.timer.stop()
+    win = mainwindow.MainWindow(engine, ov)
+    win.timer.stop()
+    win._update_timer.stop()
+    win._notify_timer.stop()
+    win.resize(1080, 780)
+    win.show()
+    win.refresh()
+    _settle(app)
+
+    # 1. Hero (Night mode)
+    win.tabs.setCurrentIndex(0)
+    win.refresh()
+    _settle(app)
+    win.grab().save(str(out_dir / "Hero-Dark.png"))
+
+    # 2. Choice (Night mode)
+    win.tabs.setCurrentIndex(1)
+    win.refresh()
+    _settle(app)
+    win.grab().save(str(out_dir / "Choice-Dark.png"))
+
+    # 3. Settings (Night mode)
+    win.tabs.setCurrentIndex(2)
+    win.refresh()
+    _settle(app)
+    win.grab().save(str(out_dir / "Settings-Dark.png"))
+
+    # 4. Overlay side-by-side (Night mode: Loadout + Augments)
+    panel = ov.panel
+    panel.expanded = True
+    snap = engine.snapshot()
+    panel._switch_page(0)
+    panel.update_from(snap)
+    panel.body.show()
+    panel.body.adjustSize()
+    _settle(app)
+    pm_build = panel.body.grab()
+
+    panel._switch_page(1)
+    panel.update_from(snap)
+    panel.body.adjustSize()
+    _settle(app)
+    pm_aug = panel.body.grab()
+    _compose_side_by_side(pm_build, pm_aug, QColor("#07090F")).save(str(out_dir / "Overlay-Dark.png"))
+
+    # 5. Hero (Day mode)
+    win.apply_theme("light", save=False)
+    win.tabs.setCurrentIndex(0)
+    win.refresh()
+    _settle(app)
+    win.grab().save(str(out_dir / "Hero-Light.png"))
+
+    # 6. Settings (Day mode)
+    win.tabs.setCurrentIndex(2)
+    win.refresh()
+    _settle(app)
+    win.grab().save(str(out_dir / "Settings-Light.png"))
+
+    engine.stop()
+    win.close()
+    ov.set_visible(False)
+    print("Captured screenshots in", out_dir)
+
+
+if __name__ == "__main__":
+    main()
