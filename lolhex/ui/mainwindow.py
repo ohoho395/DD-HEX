@@ -463,8 +463,6 @@ class MainWindow(QMainWindow):
             self.hero_portrait.setVisible(not is_settings)
             self.hero_label.setVisible(not is_settings)
             self.hero_rate.setVisible(not is_settings and bool(self.hero_rate.text()))
-            self._band_label.setVisible(not is_settings)
-            self.band_box.setVisible(not is_settings)
             settings_title.setVisible(is_settings)
 
         self.tabs.currentChanged.connect(_on_tab_changed)
@@ -1429,11 +1427,12 @@ class MainWindow(QMainWindow):
     def _hero_html(self, d, show_win) -> str:
         from .desktop_content import hero_html
         return hero_html(d, self.engine.icons, show_win, self.engine.settings.reliable_games,
-                         compact=self.width() < 900, theme=self._theme)
+                         compact=self.width() < 900, theme=getattr(self, "_theme", "dark"))
 
     def _render_offer(self, ev, show_win, pending=None):
         from .desktop_content import offer_html
-        t = desktop_style.tokens(self._theme)
+        theme = getattr(self, "_theme", "dark")
+        t = desktop_style.tokens(theme)
         slots = (ev or {}).get("slots") or []
         waiting = any(pending or ())
         frames = getattr(self, "offer_frames", ())
@@ -1457,7 +1456,7 @@ class MainWindow(QMainWindow):
                 lab.setText(f"<span style='color:{t['muted']}'>识别中…</span>")
                 lab.setToolTip("")
                 continue
-            lab.setText(offer_html(row, show_win, theme=self._theme))
+            lab.setText(offer_html(row, show_win, theme=theme))
             lab.setToolTip("\n".join(row.get("reasons") or []) if show_win else "")
         if not ev:
             self.offer_advice.setText(f"<span style='color:{t['muted']}'>未在选海克斯</span>")
