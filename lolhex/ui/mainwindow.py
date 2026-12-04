@@ -234,8 +234,8 @@ class MainWindow(QMainWindow):
         root = self._ambient
         root.setObjectName("desktop")
         lay = QVBoxLayout(root)
-        lay.setContentsMargins(24, 18, 24, 14)
-        lay.setSpacing(16)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(10)
 
         self.tabs = QTabWidget()
         top_row = QHBoxLayout()
@@ -352,8 +352,8 @@ class MainWindow(QMainWindow):
         # 英雄与主体统一放在一整块液态玻璃主面板内
         self.main_glass = desktop_style.GlassPanel(theme=self._theme, radius=26.0)
         glass_lay = QVBoxLayout(self.main_glass)
-        glass_lay.setContentsMargins(20, 14, 20, 14)
-        glass_lay.setSpacing(10)
+        glass_lay.setContentsMargins(10, 8, 10, 8)
+        glass_lay.setSpacing(8)
 
         hc = QFrame()
         hc.setObjectName("heroBand")
@@ -407,8 +407,6 @@ class MainWindow(QMainWindow):
         self.tab_hero.setWordWrap(True)
         self.tab_hero.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.tab_hero.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.tab_hero.hide()
-        self.hero_glass = HeroGlassView(theme=self._theme)
         w1 = QWidget()
         w1.setObjectName("page")
         hero_body = QVBoxLayout(w1)
@@ -418,8 +416,7 @@ class MainWindow(QMainWindow):
         self.choice_grid.setContentsMargins(0, 0, 0, 0)
         self._choices_revision = None
         hero_body.addWidget(self.hero_choices)
-        hero_body.addWidget(self.hero_glass, 1)
-        hero_body.addWidget(self.tab_hero)
+        hero_body.addWidget(self.tab_hero, 1)
         # 出装、加点很长：放进滚动区，不然标签页按最高的一页定高度，选了英雄后设置页的「检查更新」被挤出窗口
         w1_scroll = QScrollArea()
         w1_scroll.setWidget(w1)
@@ -494,18 +491,21 @@ class MainWindow(QMainWindow):
         viewport.setWidgetResizable(True)
         viewport.setFrameShape(QScrollArea.NoFrame)
         viewport.setWidget(root)
-        self._stack = QStackedWidget()
-        self._stack.addWidget(viewport)
         self.web_host = None
         if web_ui.webengine_available():
             try:
                 self.web_host = web_ui.LiquidWebHost(self)
-                self._stack.addWidget(self.web_host)
-                self._stack.setCurrentWidget(self.web_host)
             except Exception:
                 logging.getLogger(__name__).exception("QWebEngineView 初始化失败，回退原生 Qt 界面")
                 self.web_host = None
-        self.setCentralWidget(self._stack)
+        if self.web_host is not None:
+            self._stack = QStackedWidget()
+            self._stack.addWidget(viewport)
+            self._stack.addWidget(self.web_host)
+            self._stack.setCurrentWidget(self.web_host)
+            self.setCentralWidget(self._stack)
+        else:
+            self.setCentralWidget(viewport)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)

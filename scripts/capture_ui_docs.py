@@ -43,9 +43,18 @@ def _grab_settled(win, app: QApplication, path: Path) -> None:
     if getattr(win, "web_host", None) is not None:
         from PySide6.QtCore import QEventLoop
         loop = QEventLoop()
-        win.web_host.view.page().runJavaScript("1", lambda _res: loop.quit())
+        js = (
+            "(function(){"
+            "if(!document.getElementById('ddhex-no-trans')){"
+            "var s=document.createElement('style');s.id='ddhex-no-trans';"
+            "s.textContent='*,*::before,*::after{transition:none!important;animation:none!important;}';"
+            "document.head.appendChild(s);}"
+            "return document.body.className + ':' + (window.state ? window.state.tab : '');"
+            "})()"
+        )
+        win.web_host.view.page().runJavaScript(js, lambda _res: loop.quit())
         loop.exec()
-        _settle(app, 450)
+        _settle(app, 600)
     win.grab().save(str(path))
 
 
