@@ -1117,7 +1117,7 @@ class MainWindow(QMainWindow):
         if manual:
             self.btn_check.setEnabled(False)
             self.btn_check.setText("检查中…")
-            self._worker.data_done.connect(self._on_data_synced)
+            self._worker.data_done.connect(getattr(self, "_on_data_synced", lambda m: setattr(self, "_data_msg", m)))
             self._worker.uptodate.connect(lambda: QMessageBox.information(
                 self, "检查更新", (f"软件已是最新版本（{__version__}）。" if update.enabled()
                                     else "未配置独立软件更新源，未检查软件版本。") + self._data_line()))

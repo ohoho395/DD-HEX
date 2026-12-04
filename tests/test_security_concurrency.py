@@ -50,7 +50,7 @@ def test_engine_vision_state_and_snapshot_are_thread_safe(store):
 
 
 def test_detector_handles_concurrent_reset_calibration_without_attribute_error(tmp_path):
-    matcher = NameMatcher([("1", "虚幻武器")])
+    matcher = NameMatcher({"1": "虚幻武器"})
     det = AugmentDetector(matcher, tmp_path / "cal.json")
     rect = Rect(0, 0, 1920, 1080)
     det.calibration = Calibration(
@@ -208,6 +208,7 @@ def test_rank_grade_and_recommend_handle_out_of_range_and_null_win(store):
         augments=store.augments,
         ranks={"heroes": {"17": {"win": 0.52}},
                "augments": {"1029": {"games": 500, "win": None}, "2128": {"games": 500, "win": 0.55}}},
+        hero=lambda hid: None,
         hero_augments=lambda hid: None,
         hero_detail=lambda hid: None,
     )

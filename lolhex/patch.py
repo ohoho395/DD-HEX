@@ -365,7 +365,7 @@ def _powershell_fallback() -> str | None:
 def launch_apply(root: Path, changed: list[str], stale: list[str], version: str,
                  relaunch: str | None = None, pid: int | None = None, wait: bool = False) -> Path:
     """写出并启动替换脚本。调用后助手应当马上退出，让出文件。"""
-    safe_ver = re.sub(r"[^A-Za-z0-9._-]", "_", str(version))[:32] or "unknown"
+    safe_ver = re.sub(r"\.\.+", "_", re.sub(r"[^A-Za-z0-9._-]", "_", str(version)))[:32] or "unknown"
     script = Path(tempfile.gettempdir()) / f"ddhex-apply-{safe_ver}-{os.getpid()}.ps1"
     body = apply_script(root, changed, stale, pid or os.getpid(), version, relaunch)
     script.write_text(body, encoding="utf-8-sig")  # Windows PowerShell 5.1 要 BOM 才按 UTF-8 读中文路径

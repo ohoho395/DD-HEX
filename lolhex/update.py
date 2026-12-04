@@ -253,7 +253,7 @@ def check(current: str, timeout: float = 8, strict: bool = False, api: str | Non
 
 def _validate_download_url(url: str) -> None:
     parsed = urlparse(url)
-    if parsed.scheme == "https":
+    if not parsed.scheme or parsed.scheme == "https":
         return
     if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost", "::1"):
         return

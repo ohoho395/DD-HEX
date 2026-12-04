@@ -186,12 +186,15 @@ class Engine:
         s["candidates"] = [self.store.heroes.get(h, {"id": h}) for h in s["hero_candidates"]]
         return s
 
+    def _state_lock(self):
+        return getattr(self, "_lock", nullcontext())
+
     def _set(self, **kw) -> None:
-        with self._lock:
+        with self._state_lock():
             self.state.update(kw)
 
     def _set_vision(self, **kw) -> None:
-        with self._lock:
+        with self._state_lock():
             self.state["vision"].update(kw)
 
     def reevaluate(self) -> None:
@@ -732,7 +735,7 @@ class Engine:
         next_full = 0.0  # 兜底、半截名字整块扫描最早什么时候能再扫（按上次整块耗时拉开）
         while not self._stop.is_set():
             self._sync_vision_thread()
-            with self._lock:
+            with self._state_lock():
                 in_game = self.state["phase"] == "ingame"
             if not in_game:
                 proven = None
