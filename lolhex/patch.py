@@ -21,13 +21,16 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import hmac
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -169,6 +172,20 @@ def plan(manifest: dict, root: Path) -> tuple[list[str], list[str]]:
     return changed, stale
 
 
+def _decompress_limited(raw: bytes, max_size: int) -> bytes:
+    """限长流式解压 gzip，防止恶意或损坏的压缩包在校验前耗尽内存。"""
+    if max_size < 0:
+        raise ValueError("非法目标大小")
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = dec.decompress(raw, max_size + 1)
+    if len(out) > max_size or dec.unconsumed_tail:
+        raise ValueError("解压大小超过预期")
+    tail = dec.flush()
+    if len(out) + len(tail) > max_size:
+        raise ValueError("解压大小超过预期")
+    return out + tail
+
+
 def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, progress=None,
              timeout: float = 30) -> Path:
     """下载变了的文件到 <root>/_update_new，逐个校验 SHA-256。返回暂存目录。"""
@@ -206,15 +223,18 @@ def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, pr
                         got[0] += n
                         report(got[0])
                     try:
+                        expected_size = int(want["size"])
+                        max_dl = max(expected_size * 2, expected_size + 1024 * 1024)
                         raw = http.fetch(f"{base}/files/{rel}{suffix}", headers=cloud.headers(base + "/"), timeout=timeout,
-                                         on_bytes=on_bytes)
-                        data = gzip.decompress(raw) if suffix else raw
-                        if len(data) != want["size"] or hashlib.sha256(data).hexdigest() != want["sha256"]:
+                                         on_bytes=on_bytes, max_bytes=max_dl)
+                        data = _decompress_limited(raw, expected_size) if suffix else raw
+                        if len(data) != expected_size or not hmac.compare_digest(
+                                hashlib.sha256(data).hexdigest().lower(), str(want["sha256"]).lower()):
                             raise ValueError("校验不对")
                         body = data
                         finished += share[rel]
                         break
-                    except (requests.RequestException, ValueError, OSError, EOFError) as e:
+                    except (requests.RequestException, ValueError, OSError, EOFError, zlib.error) as e:
                         errors.append(f"{base.split('/')[2]}{suffix}：{e}")
                 if body is not None:
                     break
@@ -345,7 +365,8 @@ def _powershell_fallback() -> str | None:
 def launch_apply(root: Path, changed: list[str], stale: list[str], version: str,
                  relaunch: str | None = None, pid: int | None = None, wait: bool = False) -> Path:
     """写出并启动替换脚本。调用后助手应当马上退出，让出文件。"""
-    script = Path(tempfile.gettempdir()) / f"ddhex-apply-{version}-{os.getpid()}.ps1"
+    safe_ver = re.sub(r"\.\.+", "_", re.sub(r"[^A-Za-z0-9._-]", "_", str(version)))[:32] or "unknown"
+    script = Path(tempfile.gettempdir()) / f"ddhex-apply-{safe_ver}-{os.getpid()}.ps1"
     body = apply_script(root, changed, stale, pid or os.getpid(), version, relaunch)
     script.write_text(body, encoding="utf-8-sig")  # Windows PowerShell 5.1 要 BOM 才按 UTF-8 读中文路径
     args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",

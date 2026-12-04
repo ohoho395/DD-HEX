@@ -8,12 +8,14 @@ pass SHA-256 verification; the inherited incremental rollback remains intact.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 import os
 import re
 import subprocess
 import tempfile
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
@@ -249,6 +251,21 @@ def check(current: str, timeout: float = 8, strict: bool = False, api: str | Non
             "page": rel.get("html_url") or RELEASES_PAGE}
 
 
+def _validate_download_url(url: str) -> None:
+    parsed = urlparse(url)
+    if not parsed.scheme or parsed.scheme == "https":
+        return
+    if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost", "::1"):
+        return
+    raise ValueError(f"拒绝非 HTTPS 更新地址：{url!r}")
+
+
+def _validate_installer_name(name: str) -> str:
+    if not isinstance(name, str) or not FILE_RE.match(name) or "/" in name or "\\" in name:
+        raise ValueError(f"非法安装包文件名：{name!r}")
+    return name
+
+
 def download(info: dict, progress=None, folder: Path | None = None, slow_bps: float = SLOW_BPS,
              slow_after_s: float = SLOW_AFTER_S) -> Path:
     """下载安装包并核对 SHA-256；不一致就删掉并报错。progress(已下载字节, 总字节)。
@@ -256,30 +273,45 @@ def download(info: dict, progress=None, folder: Path | None = None, slow_bps: fl
     import time
     folder = Path(folder or Path(tempfile.gettempdir()) / "ddhex-update")
     folder.mkdir(parents=True, exist_ok=True)
-    dest = folder / info["file"]
+    name = _validate_installer_name(info.get("file", ""))
+    expected_sha = str(info.get("sha256") or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+        raise ValueError("安装包缺少有效的 SHA-256 校验值")
+    dest = (folder / name).resolve()
+    if dest.parent != folder.resolve():
+        raise ValueError(f"安装包路径越界：{name!r}")
     h = hashlib.sha256()
     done = 0
     start = time.monotonic()
+    _validate_download_url(info["url"])
     distribution.reject_upstream_update(info["url"])
-    with requests.get(info["url"], stream=True, timeout=(15, 30), headers=cloud.headers(info["url"])) as r:
-        r.raise_for_status()
-        total = int(r.headers.get("Content-Length") or info.get("size") or 0)
-        with open(dest, "wb") as f:
-            for chunk in r.iter_content(1 << 20):
-                f.write(chunk)
-                h.update(chunk)
-                done += len(chunk)
-                if progress:
-                    progress(done, total)
-                spent = time.monotonic() - start
-                if slow_bps and spent >= slow_after_s and done / spent < slow_bps and done < total:
-                    f.close()
-                    dest.unlink(missing_ok=True)
-                    raise SlowDownload(f"下载太慢（{done / spent / 1024:.0f}KB/s）")
-    if h.hexdigest() != info["sha256"]:
-        dest.unlink(missing_ok=True)
-        raise ValueError("安装包校验失败（下载不完整或文件被改过）")
-    return dest
+    fd, tmp_name = tempfile.mkstemp(prefix=".ddhex-dl-", suffix=".tmp", dir=str(folder))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            with requests.get(info["url"], stream=True, timeout=(15, 30), headers=cloud.headers(info["url"])) as r:
+                r.raise_for_status()
+                final_url = getattr(r, "url", None) or info["url"]
+                _validate_download_url(final_url)
+                distribution.reject_upstream_update(final_url)
+                total = int(r.headers.get("Content-Length") or info.get("size") or 0)
+                for chunk in r.iter_content(1 << 20):
+                    f.write(chunk)
+                    h.update(chunk)
+                    done += len(chunk)
+                    if progress:
+                        progress(done, total)
+                    spent = time.monotonic() - start
+                    if slow_bps and spent >= slow_after_s and done / spent < slow_bps and done < total:
+                        raise SlowDownload(f"下载太慢（{done / spent / 1024:.0f}KB/s）")
+        if not hmac.compare_digest(h.hexdigest().lower(), expected_sha):
+            dest.unlink(missing_ok=True)
+            raise ValueError("安装包校验失败（下载不完整或文件被改过）")
+        os.replace(tmp, dest)
+        return dest
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def launch_installer(path: Path) -> None:

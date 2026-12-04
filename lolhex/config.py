@@ -175,6 +175,8 @@ class Settings:
     seen_welcome: bool = False
     # 游戏客户端的语言（外服）：zh_CN 中文（国服，繁中台服、马来西亚服简中也认）/ en_US / ja_JP，见 i18n.py
     game_lang: str = "zh_CN"
+    # 界面主题：dark=夜间模式（曜石液态玻璃）/ light=日间模式（冰霜液态玻璃）
+    theme: str = "dark"
     # 匿名使用统计：第一次打开时随机生成的编号（和硬件、账号无关，重装就是新的），发往 aramhex.com 的请求带上（见 cloud.headers）。
     # 界面上不显示；要关就把 config.json 里的 send_usage 改成 false
     install_id: str = ""
@@ -238,12 +240,53 @@ class Settings:
         s.install_id, s.send_usage = "", False
         s.show_winrate = s.show_winrate if type(s.show_winrate) is bool else True
         s.check_data_updates = s.check_data_updates if type(s.check_data_updates) is bool else False
-        for key, default, low, high in (("smoothing_games", 300, 0, 10000),
-                                        ("reliable_games", 1000, 100, 100000)):
+        for key, default in (("overlay", True), ("group_confirm", True), ("calib_restore", True),
+                             ("scan_when_mode_unknown", True), ("vision_eco", False), ("vision_no_throttle", False)):
+            if type(getattr(s, key)) is not bool:
+                setattr(s, key, default)
+        for key, default, low, high in (
+            ("smoothing_games", 300, 0, 10000),
+            ("reliable_games", 1000, 100, 100000),
+            ("scan_interval_ms", 300, 50, 10000),
+            ("idle_scan_ms", 300, 50, 30000),
+            ("garbled_rescan_max", 10, 0, 100),
+            ("low_match_reads", 3, 1, 10),
+        ):
             value = getattr(s, key)
             setattr(s, key, max(low, min(high, value)) if type(value) is int else default)
+        for key, default, low, high in (
+            ("refresh_hours", 6.0, 0.25, 720.0),
+            ("bootstrap_interval_s", 3.0, 0.5, 60.0),
+            ("fallback_scan_s", 30.0, 5.0, 3600.0),
+            ("fallback_proven_s", 3600.0, 10.0, 86400.0),
+            ("fallback_first_s", 5.0, 1.0, 300.0),
+            ("garbled_rescan_s", 3.0, 0.5, 60.0),
+            ("full_scan_gap_x", 4.0, 0.0, 30.0),
+            ("auto_idle_factor", 5.0, 0.0, 30.0),
+            ("recheck_seconds", 5.0, 1.0, 60.0),
+            ("pending_seconds", 0.9, 0.1, 5.0),
+            ("active_hold_s", 5.0, 0.0, 30.0),
+            ("match_threshold", 72.0, 0.0, 100.0),
+        ):
+            value = getattr(s, key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                setattr(s, key, max(low, min(high, float(value))))
+            else:
+                setattr(s, key, default)
+        if s.overlay_corner not in ("top-right", "top-left"):
+            s.overlay_corner = "top-right"
+        if s.badge_position not in ("top", "bottom"):
+            s.badge_position = "top"
+        if s.vision_priority not in ("normal", "below_normal", "lowest"):
+            s.vision_priority = "below_normal"
+        if s.color_check not in ("log", "reject", "off"):
+            s.color_check = "log"
+        if not isinstance(s.my_rank, dict):
+            s.my_rank = {}
         from .i18n import normalize_lang
         s.game_lang = normalize_lang(s.game_lang)  # 以前的繁中选项 zh_TW、手改的怪值都当中文
+        if s.theme not in ("dark", "light"):
+            s.theme = "dark"
         # 1.1.7 测试包里曾有勾选框：勾过的读设置时关掉，也不算玩家改的，只有云控能打开
         s.idle_ocr_guard = False
         # 1.1.7 起设置页去掉「识别频率」，空闲时自动按本机认字耗时放慢；以前选的省电、低配改回标准

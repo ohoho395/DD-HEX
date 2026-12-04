@@ -39,6 +39,10 @@ PHASE_CN = {None: "未检测到英雄联盟", "client": "客户端（选英雄�
 VISION_CN = {"idle": "待机", "paused": "游戏不在前台，暂停", "scanning": "扫描中"}
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
 def app_icon() -> QIcon:
     data = resources.files("lolhex.ui").joinpath("icon.png").read_bytes()
     pm = QPixmap()
@@ -196,12 +200,13 @@ class UpdateWorker(QThread):
 BAND_CHOICES = [("", "全体")] + [(c, BANDS[c]) for c in BANDS]
 
 
-def about_html() -> str:
-    links = ["<a style='color:#dedede' href='https://github.com/czgreat/aramhex'>原项目</a>",
-             f"<a style='color:#dedede' href='{DATA_HOMEPAGE}'>统计来源</a>（非商业使用）"]
+def about_html(theme: str = "dark") -> str:
+    link_color = desktop_style.tokens(theme)["link"]
+    links = [f"<a style='color:{link_color}' href='https://github.com/czgreat/aramhex'>原项目</a>",
+             f"<a style='color:{link_color}' href='{DATA_HOMEPAGE}'>统计来源</a>（非商业使用）"]
     for entry in cloud.community():
         label = escape(entry["name"] + (" " + entry["text"] if entry.get("text") else ""))
-        links.append(f"<a href='{escape(entry['url'])}'>{label}</a>" if entry.get("url") else label)
+        links.append(f"<a style='color:{link_color}' href='{escape(entry['url'])}'>{label}</a>" if entry.get("url") else label)
     return f"<b>DD HEX {__version__}</b> · " + " · ".join(links)
 
 
@@ -215,21 +220,24 @@ class MainWindow(QMainWindow):
         self._cand_ids: list = []
         self._panel_hero = None
         self._hint_shown = False
+        self._theme = desktop_style.normalize_theme(getattr(engine.settings, "theme", "dark"))
+        self._themed_checkboxes: list = []
         self.setWindowTitle(f"{APP_NAME} v{__version__}")
         self.setWindowIcon(app_icon())
         self.resize(1080, 780)
-        self.setPalette(desktop_style.palette())
-        self.setStyleSheet(desktop_style.STYLE)
+        self.setPalette(desktop_style.palette(self._theme))
+        self.setStyleSheet(desktop_style.style_sheet(self._theme))
         self.setMinimumSize(360, 260)
 
         root = QWidget()
         root.setObjectName("desktop")
         lay = QVBoxLayout(root)
-        lay.setContentsMargins(18, 12, 18, 10)
-        lay.setSpacing(10)
+        lay.setContentsMargins(18, 14, 18, 12)
+        lay.setSpacing(12)
 
         self.tabs = QTabWidget()
-        toolbar = desktop_style.GlassToolbar()
+        self.toolbar = desktop_style.GlassToolbar(theme=self._theme)
+        toolbar = self.toolbar
         head = QHBoxLayout(toolbar)
         head.setContentsMargins(14, 6, 12, 6)
         head.setSpacing(6)
@@ -267,6 +275,13 @@ class MainWindow(QMainWindow):
         focus_search.triggered.connect(lambda: self.search.setFocus(Qt.ShortcutFocusReason))
         self.addAction(focus_search)
 
+        self.btn_theme = QPushButton("夜间模式" if self._theme == "dark" else "日间模式")
+        self.btn_theme.setObjectName("themeToggle")
+        self.btn_theme.setToolTip("切换夜间模式 / 日间模式")
+        self.btn_theme.setCursor(Qt.PointingHandCursor)
+        self.btn_theme.clicked.connect(self._toggle_theme)
+        head.addWidget(self.btn_theme)
+
         self.btn_comm = QPushButton()
         self.btn_comm.clicked.connect(self._open_primary)
         head.addWidget(self.btn_comm)
@@ -277,6 +292,7 @@ class MainWindow(QMainWindow):
         more.setFixedWidth(34)
         menu = QMenu(more)
         menu.addAction("清除已选英雄", lambda: self.engine.set_hero(None))
+        menu.addAction("切换夜间 / 日间模式", self._toggle_theme)
         menu.addAction("使用帮助", self._open_help)
         more.clicked.connect(lambda: menu.exec(more.mapToGlobal(more.rect().bottomLeft())))
         head.addWidget(more)
@@ -284,7 +300,6 @@ class MainWindow(QMainWindow):
 
         # 有新版本时才显示
         self.update_bar = _card()
-        self.update_bar.setStyleSheet("QFrame#card{border:1px solid #858585;border-radius:6px;background:#242424}")
         ubv = QVBoxLayout(self.update_bar)
         ub = QHBoxLayout()
         ubv.addLayout(ub)
@@ -328,11 +343,11 @@ class MainWindow(QMainWindow):
         hc = QFrame()
         hc.setObjectName("heroBand")
         hl = QVBoxLayout(hc)
-        hl.setContentsMargins(6, 6, 15, 6)
+        hl.setContentsMargins(14, 10, 16, 10)
         summary = QHBoxLayout()
-        summary.setSpacing(12)
+        summary.setSpacing(14)
         self.hero_portrait = QLabel()
-        self.hero_portrait.setFixedSize(108, 74)
+        self.hero_portrait.setFixedSize(62, 62)
         self.hero_portrait.setAlignment(Qt.AlignCenter)
         self.hero_portrait.setScaledContents(False)
         self._portrait_key = None
@@ -346,7 +361,7 @@ class MainWindow(QMainWindow):
         hl.addLayout(summary)
         self.cs_label = QLabel()  # 选人界面：待选栏按胜率排序的汇总
         self.cs_label.setTextFormat(Qt.RichText)
-        self.cs_label.setStyleSheet("color:#d6d6d6")
+        self.cs_label.setObjectName("mutedLabel")
         self.cs_label.setWordWrap(True)
         self.cs_label.hide()
         hl.addWidget(self.cs_label)
@@ -357,7 +372,9 @@ class MainWindow(QMainWindow):
         self.hero_rate.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.hero_rate.hide()
         summary.addWidget(self.hero_rate)
-        summary.addWidget(QLabel("参考分段"))
+        self._band_label = QLabel("参考分段")
+        self._band_label.setObjectName("mutedLabel")
+        summary.addWidget(self._band_label)
         self.band_box = QComboBox()
         self.band_box.setAccessibleName("参考分段")
         for code, label in BAND_CHOICES:
@@ -434,16 +451,21 @@ class MainWindow(QMainWindow):
 
         self.tabs.addTab(self._settings_tab(), "设置")
         # 设置页底部已有数据状态，小窗口时让表单保留可操作的高度。
-        self.tabs.currentChanged.connect(lambda page: sc.setVisible(page != 2))
         self.tabs.tabBar().hide()
-        self.tabs.currentChanged.connect(lambda page: self.hero_portrait.setVisible(page != 2))
-        self.tabs.currentChanged.connect(lambda page: self.hero_label.setVisible(page != 2))
-        self.tabs.currentChanged.connect(lambda page: self.hero_rate.setVisible(page != 2 and bool(self.hero_rate.text())))
         settings_title = QLabel("设置")
         settings_title.setObjectName("sectionName")
         summary.insertWidget(2, settings_title, 1)
         settings_title.hide()
-        self.tabs.currentChanged.connect(lambda page: settings_title.setVisible(page == 2))
+
+        def _on_tab_changed(page: int) -> None:
+            is_settings = page == 2
+            sc.setVisible(not is_settings)
+            self.hero_portrait.setVisible(not is_settings)
+            self.hero_label.setVisible(not is_settings)
+            self.hero_rate.setVisible(not is_settings and bool(self.hero_rate.text()))
+            settings_title.setVisible(is_settings)
+
+        self.tabs.currentChanged.connect(_on_tab_changed)
         lay.addWidget(self.tabs, 1)
         lay.addWidget(sc)
         # 小屏或高缩放时保留完整内容，允许滚动，不让底部操作落到屏幕外。
@@ -534,6 +556,8 @@ class MainWindow(QMainWindow):
         self.set_hotkey = QKeySequenceEdit(QKeySequence(s.overlay_hotkey))
         self.set_hotkey.setMaximumSequenceLength(1)
         self.set_hotkey.setClearButtonEnabled(True)
+        for child in self.set_hotkey.findChildren(QLineEdit):
+            child.setPlaceholderText("未绑定 · 点击录入")
         self.set_hotkey.setToolTip("点击后按下组合键，包含 Ctrl 或 Alt，可再加 Shift；支持字母、数字、F1～F11。\n"
                                    "默认不绑定：点击浮窗或把鼠标移到按钮位置也能看详情；海克斯推荐自动出现，选完自动收起。\n"
                                    "只在游戏或选英雄在前台时启用。建议避开 F 键和游戏、聊天、录屏软件已用的键位。")
@@ -546,28 +570,36 @@ class MainWindow(QMainWindow):
         hotkey_service = getattr(self.overlay, "hotkey", None)
         self.hotkey_status = QLabel(hotkey_service.status if hotkey_service else "游戏或选英雄在前台时启用。")
         self.hotkey_status.setWordWrap(True)
-        self.hotkey_status.setStyleSheet("color:#b3b3b3")
+        self.hotkey_status.setObjectName("mutedLabel")
         if hotkey_service:
             hotkey_service.status_changed.connect(self.hotkey_status.setText)
+        # 主题切换：夜间模式（深色曜石液态玻璃）/ 日间模式（浅色冰霜液态玻璃）
+        self.set_theme = QComboBox()
+        for code, name in desktop_style.THEME_CHOICES:
+            self.set_theme.addItem(name, code)
+        self.set_theme.setCurrentIndex(max(0, self.set_theme.findData(self._theme)))
+        self.set_theme.currentIndexChanged.connect(
+            lambda i: self.apply_theme(self.set_theme.itemData(i) or "dark"))
         # 三选一标签放卡片上方还是下方，右边的示意图跟着选项变
         self.set_badge = QComboBox()
         for code, name in BADGE_POSITIONS:
             self.set_badge.addItem(name, code)
         self.set_badge.setCurrentIndex(max(0, self.set_badge.findData(s.badge_position)))
-        self.badge_preview = BadgePosPreview(s.badge_position)
+        self.badge_preview = BadgePosPreview(s.badge_position, theme=self._theme)
         self.set_badge.currentIndexChanged.connect(
             lambda i: self.badge_preview.set_position(self.set_badge.itemData(i)))
-        self.set_auto = desktop_style.CheckBox("开机自动启动")
+        self.set_auto = desktop_style.CheckBox("开机自动启动", theme=self._theme)
         self.set_auto.setChecked(autostart.is_enabled())
-        self.set_data = desktop_style.CheckBox("从公开 GitHub 更新统计（仅限非商业使用）")
+        self.set_data = desktop_style.CheckBox("从公开 GitHub 更新统计（仅限非商业使用）", theme=self._theme)
         self.set_data.setChecked(s.check_data_updates)
         self.set_data.setToolTip("默认离线使用内置快照。勾选后访问 czgreat/aramhex-data，按 SHA-256 校验；不会连接原作者网站或发送匿名编号。")
-        self.set_usage = desktop_style.CheckBox("帮助改善软件（匿名）")
+        self.set_usage = desktop_style.CheckBox("帮助改善软件（匿名）", theme=self._theme)
         self.set_usage.setChecked(False)
         self.set_usage.setEnabled(False)
         self.set_usage.hide()
-        self.set_winrate = desktop_style.CheckBox("显示胜率数字")
+        self.set_winrate = desktop_style.CheckBox("显示胜率数字", theme=self._theme)
         self.set_winrate.setChecked(s.show_winrate)
+        self._themed_checkboxes = [self.set_auto, self.set_data, self.set_usage, self.set_winrate]
         self.set_smoothing = QSpinBox()
         self.set_smoothing.setRange(0, 10000)
         self.set_smoothing.setSingleStep(100)
@@ -620,6 +652,8 @@ class MainWindow(QMainWindow):
         prefs.addWidget(self.set_smoothing, 1, 1)
         prefs.addWidget(label("首选样本门槛"), 2, 0)
         prefs.addWidget(self.set_reliable, 2, 1)
+        prefs.addWidget(label("外观主题"), 6, 0)
+        prefs.addWidget(self.set_theme, 6, 1)
         self.clear_shots = QPushButton("清理截图")
         self.clear_shots.clicked.connect(self._clear_saved_screenshots)
         prefs.addWidget(label("本地截图"), 5, 0)
@@ -637,14 +671,14 @@ class MainWindow(QMainWindow):
         cv = QVBoxLayout()
         cv.setSpacing(8)
         about_row.addLayout(cv, 1)
-        about = QLabel(about_html())
+        about = QLabel(about_html(self._theme))
         about.setTextFormat(Qt.RichText)
         about.setWordWrap(True)
         about.setOpenExternalLinks(True)
         self.about_label = about
         cv.addWidget(about)
         self.about_data = QLabel()
-        self.about_data.setStyleSheet("color:#b3b3b3")
+        self.about_data.setObjectName("mutedLabel")
         self.about_data.setWordWrap(True)
         cv.addWidget(self.about_data)
         self.btn_check = QPushButton("检查更新")
@@ -958,6 +992,43 @@ class MainWindow(QMainWindow):
         s.set_by_user("overlay_hotkey", text)
         self._write_settings()
 
+    def _toggle_theme(self) -> None:
+        self.apply_theme("light" if self._theme == "dark" else "dark")
+
+    def apply_theme(self, theme: str, *, save: bool = True) -> None:
+        resolved = desktop_style.normalize_theme(theme)
+        changed = resolved != self._theme
+        self._theme = resolved
+        if hasattr(self, "btn_theme"):
+            self.btn_theme.setText("夜间模式" if resolved == "dark" else "日间模式")
+        if hasattr(self, "set_theme"):
+            idx = self.set_theme.findData(resolved)
+            if idx >= 0 and self.set_theme.currentIndex() != idx:
+                old = self.set_theme.blockSignals(True)
+                self.set_theme.setCurrentIndex(idx)
+                self.set_theme.blockSignals(old)
+        app = QApplication.instance()
+        if app is not None:
+            desktop_style.apply_app_palette(app, resolved)
+        self.setPalette(desktop_style.palette(resolved))
+        self.setStyleSheet(desktop_style.style_sheet(resolved))
+        if hasattr(self, "toolbar"):
+            self.toolbar.set_theme(resolved)
+        for box in getattr(self, "_themed_checkboxes", ()):
+            box.set_theme(resolved)
+        if hasattr(self, "badge_preview"):
+            self.badge_preview.set_theme(resolved)
+        if hasattr(self, "about_label"):
+            self.about_label.setText(about_html(resolved))
+        if self.overlay is not None and hasattr(self.overlay, "set_theme"):
+            self.overlay.set_theme(resolved)
+        if save and getattr(self.engine.settings, "theme", "dark") != resolved:
+            self.engine.settings.set_by_user("theme", resolved)
+            self._write_settings()
+        if changed:
+            self._panel_hero = None
+            self.refresh()
+
     def _autostart_edited(self, on: bool) -> None:
         try:
             autostart.set_enabled(on)
@@ -970,14 +1041,15 @@ class MainWindow(QMainWindow):
     def _settings_edited(self, *_):
         """设置页任意一项改了：马上生效并写进设置文件（没有「保存」按钮）。"""
         s = self.engine.settings
-        before = {k: getattr(s, k) for k in cloudsettings.SPEC}
-        s.check_data_updates = self.set_data.isChecked()
-        recommendation_changed = (s.smoothing_games, s.reliable_games) != (self.set_smoothing.value(), self.set_reliable.value())
-        s.show_winrate = self.set_winrate.isChecked()
-        s.smoothing_games = self.set_smoothing.value()
-        s.reliable_games = self.set_reliable.value()
-        usage_changed = s.send_usage != self.set_usage.isChecked()
-        s.send_usage = False
+        with s._lock:
+            before = {k: getattr(s, k) for k in cloudsettings.SPEC}
+            s.check_data_updates = self.set_data.isChecked()
+            recommendation_changed = (s.smoothing_games, s.reliable_games) != (self.set_smoothing.value(), self.set_reliable.value())
+            s.show_winrate = self.set_winrate.isChecked()
+            s.smoothing_games = self.set_smoothing.value()
+            s.reliable_games = self.set_reliable.value()
+            usage_changed = s.send_usage != self.set_usage.isChecked()
+            s.send_usage = False
         cloud.set_install_id(s.install_id if s.send_usage else None)
         try:
             logupload.apply_verbose(s, cloud.get())  # 关了「帮助改善软件」，远程详细日志马上停
@@ -988,7 +1060,7 @@ class MainWindow(QMainWindow):
         if s.check_data_updates != before.get("check_data_updates"):
             self.engine.cloud_changed()
         if recommendation_changed:
-            self.engine._reevaluate()
+            self.engine.reevaluate()
         s.overlay_corner = "top-right" if self.set_corner.currentIndex() == 0 else "top-left"
         s.badge_position = self.set_badge.currentData() or "top"
         lang = self.set_lang.currentData() or "zh_CN"
@@ -1045,7 +1117,7 @@ class MainWindow(QMainWindow):
         if manual:
             self.btn_check.setEnabled(False)
             self.btn_check.setText("检查中…")
-            self._worker.data_done.connect(lambda m: setattr(self, "_data_msg", m))
+            self._worker.data_done.connect(getattr(self, "_on_data_synced", lambda m: setattr(self, "_data_msg", m)))
             self._worker.uptodate.connect(lambda: QMessageBox.information(
                 self, "检查更新", (f"软件已是最新版本（{__version__}）。" if update.enabled()
                                     else "未配置独立软件更新源，未检查软件版本。") + self._data_line()))
@@ -1055,13 +1127,17 @@ class MainWindow(QMainWindow):
         self._retire_when_done("_worker", self._worker)
         self._worker.start()
 
+    def _on_data_synced(self, msg: str) -> None:
+        self._data_msg = msg
+        note_id = (getattr(self.engine.store, "data_note", None) or {}).get("id")
+        if note_id:
+            self._shown_note = note_id
+
     def _sync_data_now(self) -> str:
         """仅在用户开启统计更新时检查，并返回实际处理状态。"""
         st = self.engine.store
         opted_in = self.engine.settings.check_data_updates
         changed = st.sync_data(force=True, manual=True) if opted_in else False
-        if changed:
-            self._shown_note = (getattr(st, "data_note", None) or {}).get("id")
         ds = st.dataset
         status = {"data_check_state": (getattr(st, "sync_state", "updated" if changed else "never_checked")
                                         if opted_in else "disabled"),
@@ -1274,10 +1350,16 @@ class MainWindow(QMainWindow):
         self._ensure_completer()
         dd = snap.get("data", {})
         v = snap.get("vision", {})
+        t = desktop_style.tokens(self._theme)
+        warn_color = t["warn"]
+        blank_warn = (
+            f" · <span style='color:{warn_color}'>游戏可能是全屏模式，无法识别。请在游戏内设置-窗口模式中选择无边框/窗口。</span>"
+            if v.get("blank") else ""
+        )
         self.status.setText(
             f"{PHASE_CN.get(snap.get('phase'), snap.get('phase'))}　·　"
             f"识别{VISION_CN.get(v.get('status'), v.get('status'))}"
-            f"{' · <span style=\"color:#ffb4a6\">游戏可能是全屏模式，无法识别。请在游戏内设置-窗口模式中选择无边框/窗口。</span>' if v.get('blank') else ''}　│　"
+            f"{blank_warn}　│　"
             f"{BANDS.get(dd.get('band_effective'), '全体')} · {data_status_html(dd)}")
         if hasattr(self, "about_data"):
             self.about_data.setText(statistics_settings_text(
@@ -1303,8 +1385,8 @@ class MainWindow(QMainWindow):
             name = escape(str(h.get("name") or ""))
             nick = escape(str(h.get("nick") or ""))
             details = []
-            rate = (f"<span style='font-size:11px;color:#cecece'>英雄胜率</span><br>"
-                    f"<b style='font-size:32px'>{_pct(r['win'])}</b>"
+            rate = (f"<span style='font-size:11px;color:{t['muted']}'>英雄胜率</span><br>"
+                    f"<b style='font-size:30px;color:{t['ink']}'>{_pct(r['win'])}</b>"
                     if show_win and r.get("win") is not None else "")
             self.hero_rate.setText(rate)
             self.hero_rate.setVisible(bool(rate) and self.tabs.currentIndex() != 2)
@@ -1314,15 +1396,16 @@ class MainWindow(QMainWindow):
                 details.append(f"出场率 {_pct(r['pick'])}")
             if r.get("games"):
                 details.append(f"{r['games']:,} 场")
-            self.hero_label.setText(f"<b style='font-size:24px'>{name}</b>　{nick}"
-                                    f"<br><span style='color:#b3b3b3'>{'　·　'.join(details)}</span>")
+            self.hero_label.setText(f"<b style='font-size:24px;color:{t['ink']}'>{name}</b>　"
+                                    f"<span style='color:{t['muted']}'>{nick}</span>"
+                                    f"<br><span style='color:{t['muted']}'>{'　·　'.join(details)}</span>")
         else:
             self._portrait_key = None
             self.hero_rate.clear()
             self.hero_rate.hide()
-            self.hero_portrait.setPixmap(app_icon().pixmap(52, 52))
-            self.hero_label.setText("<b style='font-size:20px'>选择英雄</b><br>"
-                                    "<span style='color:#b3b3b3'>未识别到英雄，可搜索名字</span>")
+            self.hero_portrait.setPixmap(app_icon().pixmap(48, 48))
+            self.hero_label.setText(f"<b style='font-size:20px;color:{t['ink']}'>选择英雄</b><br>"
+                                    f"<span style='color:{t['muted']}'>未识别到英雄，可搜索名字</span>")
         cs = snap.get("champ_select")
         if cs and (cs.get("bench") or cs.get("cards")):
             from .overlay import champ_select_summary
@@ -1334,23 +1417,27 @@ class MainWindow(QMainWindow):
 
         key = (hid, d.get("date"), d.get("data_revision"), d.get("official_revision"),
                d.get("official_origin"), self.engine.icons.version, dd.get("band_effective"), show_win,
-               self.engine.settings.smoothing_games, self.engine.settings.reliable_games, self.width() < 900) if d else None
+               self.engine.settings.smoothing_games, self.engine.settings.reliable_games, self.width() < 900,
+               self._theme) if d else None
         self._show_hero_choices(dd, not hid)
         if d and self._panel_hero != key:
             self._panel_hero = key
             self.tab_hero.setText(self._hero_html(d, show_win))
         elif not d:
             self._panel_hero = None
-            self.tab_hero.setText("<span style='color:#b3b3b3'>还没有选英雄。点击头像或搜索名字查看出装与加点。</span>")
+            self.tab_hero.setText(f"<span style='color:{t['muted']}'>还没有选英雄。点击头像或搜索名字查看出装与加点。</span>")
         self._render_offer(snap.get("evaluation"), show_win,
                            (snap.get("offer") or {}).get("pending_columns"))
 
     def _hero_html(self, d, show_win) -> str:
         from .desktop_content import hero_html
-        return hero_html(d, self.engine.icons, show_win, self.engine.settings.reliable_games, compact=self.width() < 900)
+        return hero_html(d, self.engine.icons, show_win, self.engine.settings.reliable_games,
+                         compact=self.width() < 900, theme=getattr(self, "_theme", "dark"))
 
     def _render_offer(self, ev, show_win, pending=None):
         from .desktop_content import offer_html
+        theme = getattr(self, "_theme", "dark")
+        t = desktop_style.tokens(theme)
         slots = (ev or {}).get("slots") or []
         waiting = any(pending or ())
         frames = getattr(self, "offer_frames", ())
@@ -1371,18 +1458,18 @@ class MainWindow(QMainWindow):
                 continue
             row = slots[i]
             if pending and row["index"] < len(pending) and pending[row["index"]]:
-                lab.setText("<span style='color:#b3b3b3'>识别中…</span>")
+                lab.setText(f"<span style='color:{t['muted']}'>识别中…</span>")
                 lab.setToolTip("")
                 continue
-            lab.setText(offer_html(row, show_win))
+            lab.setText(offer_html(row, show_win, theme=theme))
             lab.setToolTip("\n".join(row.get("reasons") or []) if show_win else "")
         if not ev:
-            self.offer_advice.setText("<span style='color:#b3b3b3'>未在选海克斯</span>")
+            self.offer_advice.setText(f"<span style='color:{t['muted']}'>未在选海克斯</span>")
             return
         advice = "卡片更新中，等待识别确认" if waiting else ev["advice"]
         pk = recommend.pentakill_text(ev.get("pentakill"), show_win=show_win) if not waiting else ""
-        self.offer_advice.setText(f"<b style='font-size:20px;color:#e7e7e7'>{escape(advice)}</b>"
-                                  + (f"<br><span style='color:#b3b3b3'>{escape(pk)}</span>" if pk else ""))
+        self.offer_advice.setText(f"<b style='font-size:20px;color:{t['ink']}'>{escape(advice)}</b>"
+                                  + (f"<br><span style='color:{t['muted']}'>{escape(pk)}</span>" if pk else ""))
 
     # ---------- 窗口行为 ----------
 

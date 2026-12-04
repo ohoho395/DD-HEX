@@ -598,26 +598,36 @@ class AugmentDetector:
                 self._geometry_rejected_at = now
                 log.warning("拒绝三选一校准：标题区域越界、重叠或顺序错误 boxes=%s @ %dx%d", boxes, W, H)
             return False
-        before = self._n()
-        self.calibration = candidate
-        if candidate.count != before:
-            self._layout_changed()
-            log.info("海克斯卡片数改为 %d 张", candidate.count)
-        # 定位框变更后不能用旧条带的近似指纹命中旧坐标。
-        self._last_fp = self._last_result = self._last_window = None
-        self._cells = [None] * self._n()
-        self._low_match_reads = 0
+        with self._track_lock:
+            before = self._n()
+            self.calibration = candidate
+            if candidate.count != before:
+                self._layout_changed()
+                log.info("海克斯卡片数改为 %d 张", candidate.count)
+            # 定位框变更后不能用旧条带的近似指纹命中旧坐标。
+            self._last_fp = self._last_result = self._last_window = None
+            self._cells = [None] * self._n()
+            self._low_match_reads = 0
         self._save_calibration()
         log.info("已校准%s标题位置：%s @ %dx%d", "四选一" if candidate.count == 4 else "三选一", boxes, W, H)
         return True
 
+    def invalidate_cache(self) -> None:
+        with self._track_lock:
+            self._last_fp = None
+
     # ---------- 2. 已校准的轻量检查 ----------
 
-    def strip_rect(self, win: Rect) -> Rect | None:
+    def strip_rect(self, win: Rect, cal: Calibration | None = None) -> Rect | None:
         """三个标题框的外接矩形（屏幕坐标），只截这一条。"""
-        if not self.calibrated_for(win.width, win.height):
+        if cal is None:
+            with self._track_lock:
+                if not self.calibrated_for(win.width, win.height):
+                    return None
+                cal = self.calibration
+        if cal is None or not cal.valid():
             return None
-        pb = self.calibration.pixel_boxes(win.width, win.height)
+        pb = cal.pixel_boxes(win.width, win.height)
         x0, y0 = min(b[0] for b in pb), min(b[1] for b in pb)
         x1, y1 = max(b[2] for b in pb), max(b[3] for b in pb)
         if self.rarities:
@@ -684,8 +694,14 @@ class AugmentDetector:
             self.cost["strip_cpu"] += time.thread_time() - c0
 
     def _read_strip(self, strip: np.ndarray, win: Rect) -> Offer | None:
-        pb = self.calibration.pixel_boxes(win.width, win.height)
-        region = self.strip_rect(win)
+        with self._track_lock:
+            cal = self.calibration
+        if cal is None or not cal.valid():
+            return None
+        pb = cal.pixel_boxes(win.width, win.height)
+        region = self.strip_rect(win, cal=cal)
+        if region is None:
+            return None
         sx, sy = region.left-win.left, region.top-win.top
         rarities = [None] * len(pb)
         if self.rarities and self.color_check != "off":

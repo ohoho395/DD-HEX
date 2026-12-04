@@ -202,8 +202,9 @@ def evaluate(store, hero_id: str | None, slots: list[str | None], k: int = 300,
         if a.get("tier") and a.get("rarity"):
             rarity_total[a["rarity"]] = rarity_total.get(a["rarity"], 0) + 1
     global_augs = store.ranks.get("augments") or {}
-    total_games = sum(g.get("games") or 0 for g in global_augs.values())
-    global_mean = (sum(g["win"] * g["games"] for g in global_augs.values() if g.get("games")) / total_games
+    valid_global = [g for g in global_augs.values() if g.get("games") and g.get("win") is not None]
+    total_games = sum(g["games"] for g in valid_global)
+    global_mean = (sum(g["win"] * g["games"] for g in valid_global) / total_games
                    if total_games else None)
 
     results = []

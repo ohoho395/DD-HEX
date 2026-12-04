@@ -155,3 +155,18 @@ def test_toolbar_navigation_and_programmatic_tab_changes_stay_in_sync(window):
     w.tabs.setCurrentIndex(1)
     assert w.navigation.checkedId() == 1
     assert not w.tabs.tabBar().isVisible()
+
+
+def test_theme_toggle_switches_between_night_and_day_modes_and_persists(window):
+    w, engine, _ = window
+    assert engine.settings.theme == "dark"
+    assert w.btn_theme.text() == "夜间模式"
+    w.btn_theme.click()
+    assert engine.settings.theme == "light"
+    assert w.btn_theme.text() == "日间模式"
+    assert w.set_theme.currentData() == "light"
+    assert Settings.load().theme == "light"
+    w.set_theme.setCurrentIndex(w.set_theme.findData("dark"))
+    assert engine.settings.theme == "dark"
+    assert w.btn_theme.text() == "夜间模式"
+    assert Settings.load().theme == "dark"

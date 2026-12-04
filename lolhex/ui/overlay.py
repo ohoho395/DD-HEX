@@ -38,14 +38,15 @@ log = logging.getLogger(__name__)
 RARITY_CN = {"silver": "白银", "gold": "黄金", "prismatic": "棱彩"}
 # Annotation chrome stays neutral; game rarity labels and original item icons
 # carry their own semantics. Verdict words, ranks and +/- values remain explicit.
-TAG_SURFACE = QColor(22, 22, 22, 236)
-TAG_BEST_SURFACE = QColor(43, 43, 43, 246)
-TAG_HIGHLIGHT = QColor(255, 255, 255, 18)
-TAG_BORDER = QColor(104, 104, 104, 150)
-TAG_TEXT = QColor(238, 238, 238)
-TAG_MUTED = QColor(184, 184, 184)
-TAG_EMPHASIS = QColor(240, 240, 240)
-TAG_NOTE = QColor(160, 160, 160)
+TAG_SURFACE = QColor(14, 18, 28, 224)
+TAG_BEST_SURFACE = QColor(14, 34, 32, 238)
+TAG_HIGHLIGHT = QColor(255, 255, 255, 26)
+TAG_BORDER = QColor(255, 255, 255, 58)
+TAG_BEST_BORDER = QColor(94, 234, 212, 150)
+TAG_TEXT = QColor(242, 246, 252)
+TAG_MUTED = QColor(168, 179, 198)
+TAG_EMPHASIS = QColor(94, 234, 212)
+TAG_NOTE = QColor(150, 162, 182)
 VERDICT = {"best": ("首选", TAG_EMPHASIS), "ok": ("可选", TAG_TEXT),
            "reroll": ("可刷新", TAG_MUTED), "unknown": ("未知", TAG_NOTE),
            "nodata": ("无数据", TAG_NOTE)}
@@ -394,21 +395,21 @@ class BadgeLayer(_Layer):
         for r, label, color, lines, rect, hr, cx, y0, yc in self._badge_layout(snap):
             drawn.append(rect)
             best = r["verdict"] == "best"
-            p.setPen(QPen(TAG_BORDER, 1))
+            p.setPen(QPen(TAG_BEST_BORDER if best else TAG_BORDER, 1.1))
             p.setBrush(TAG_BEST_SURFACE if best else TAG_SURFACE)
-            p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 7, 7)
+            p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 11, 11)
             if best:
                 p.save()
                 face = QPainterPath()
-                face.addRoundedRect(QRectF(rect.adjusted(2, 2, -2, -2)), 6, 6)
+                face.addRoundedRect(QRectF(rect.adjusted(2, 2, -2, -2)), 10, 10)
                 p.setClipPath(face)
-                p.fillRect(QRect(rect.x() + 2, rect.y() + 2, rect.width() - 4, 26), TAG_HIGHLIGHT)
-                p.setPen(QPen(QColor(200, 200, 200, 80), 1))
-                p.drawLine(rect.x() + 9, rect.y() + 2, rect.right() - 9, rect.y() + 2)
+                p.fillRect(QRect(rect.x() + 2, rect.y() + 2, rect.width() - 4, 24), TAG_HIGHLIGHT)
+                p.setPen(QPen(QColor(255, 255, 255, 110), 1))
+                p.drawLine(rect.x() + 12, rect.y() + 2, rect.right() - 12, rect.y() + 2)
                 p.restore()
                 p.setPen(Qt.NoPen)
                 p.setBrush(color)
-                p.drawRoundedRect(QRectF(rect.x() + 4, rect.y() + 8, 3, rect.height() - 16), 1.5, 1.5)
+                p.drawRoundedRect(QRectF(rect.x() + 5, rect.y() + 8, 3, rect.height() - 16), 1.5, 1.5)
             head = QRect(rect.x() + 13, rect.y(), rect.width() - 26, 30)
             p.setFont(title_font)
             p.setPen(color)
@@ -680,29 +681,34 @@ class ControlPanel(QWidget):
     Qt 先按左边不动撑大、再摆回右对齐，中间约 30 毫秒图标跳到别处（231 逐帧采样实测），玩家看到图标闪一下。
     现在图标窗口大小、位置都不因展开收起而变，详情窗口贴在图标下面单独显示、隐藏。"""
 
-    STYLE_BODY = """
-        QWidget#body {background:rgba(13,13,13,252);border:1px solid #4c4c4c;border-radius:11px;}
-        QLabel {color:#d5d5d5;background:transparent;font:13px 'Microsoft YaHei UI';}
-        QLabel#headerIdentity {color:#ededed;}
-        QLabel#headerMetric {color:#ffffff;}
-        QPushButton {background:transparent;color:#c8c8c8;border:1px solid transparent;border-radius:4px;padding:3px 6px;}
-        QPushButton:hover {background:#343434;color:#fff;}
-        QPushButton:focus,QLineEdit:focus {border-color:#bcbcbc;}
-        QPushButton#pageTab {font-weight:600;color:#ababab;padding:4px 9px;border-radius:4px;border-bottom:2px solid transparent;}
-        QPushButton#pageTab:checked {background:#414141;color:#ffffff;border:1px solid #707070;border-bottom:2px solid #cccccc;}
-        QLabel#source {font-size:11px;color:#a0a0a0;}
-        QFrame#footer {border:none;border-top:1px solid #373737;}
-        QLineEdit {background:#101010;color:#ededed;border:1px solid #626262;border-radius:4px;padding:4px 6px;}
-        QScrollArea {border:none;background:transparent;}
-        QScrollArea#detailPanel {background:#292929;border:1px solid #484848;border-radius:4px;}
-        QWidget#detailViewport {background:#292929;}
-        QScrollBar:vertical {background:transparent;width:7px;}
-        QScrollBar::handle:vertical {background:#656565;border-radius:3px;min-height:18px;}
-        QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
-        QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;}
-    """
+    @staticmethod
+    def body_style(theme: str = "dark") -> str:
+        t = desktop_style.tokens(theme)
+        return f"""
+        QWidget#body {{background:{t['overlay_bg']};border:1px solid {t['overlay_border']};border-radius:18px;}}
+        QLabel {{color:{t['ink']};background:transparent;font:13px 'Microsoft YaHei UI';}}
+        QLabel#headerIdentity {{color:{t['ink']};}}
+        QLabel#headerMetric {{color:{t['ink']};}}
+        QPushButton {{background:transparent;color:{t['muted']};border:1px solid transparent;border-radius:12px;padding:4px 9px;}}
+        QPushButton:hover {{background:{t['nav_hover_bg']};color:{t['ink']};}}
+        QPushButton:focus,QLineEdit:focus {{border-color:{t['accent']};}}
+        QPushButton#pageTab {{font-weight:500;color:{t['muted']};padding:4px 11px;border-radius:12px;border:1px solid transparent;}}
+        QPushButton#pageTab:checked {{background:{t['overlay_tab_checked']};color:{t['overlay_tab_checked_fg']};font-weight:650;}}
+        QLabel#source {{font-size:11px;color:{t['muted']};}}
+        QFrame#footer {{border:none;border-top:1px solid {t['rule']};}}
+        QLineEdit {{background:{t['input_bg']};color:{t['ink']};border:1px solid {t['input_border']};border-radius:12px;padding:4px 8px;}}
+        QScrollArea {{border:none;background:transparent;}}
+        QScrollArea#detailPanel {{background:{t['overlay_detail_bg']};border:1px solid {t['overlay_detail_border']};border-radius:14px;}}
+        QWidget#detailViewport {{background:transparent;}}
+        QScrollBar:vertical {{background:transparent;width:6px;}}
+        QScrollBar::handle:vertical {{background:{t['border']};border-radius:3px;min-height:18px;}}
+        QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {{height:0;}}
+        QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {{background:transparent;}}
+        """
+
+    STYLE_BODY = body_style("dark")
     BTN_STYLE = ("QPushButton{background:transparent;border:1px solid transparent;border-radius:%dpx}"
-                 "QPushButton:hover{background:rgba(52,52,52,235);border-color:#888}")
+                 "QPushButton:hover{background:rgba(94,234,212,38);border-color:rgba(255,255,255,110)}")
 
     def __init__(self, engine, corner: str = "top-right"):
         super().__init__()
@@ -750,13 +756,15 @@ class ControlPanel(QWidget):
         self.body = QWidget()
         self.body.setObjectName("body")
         self.body.setAttribute(Qt.WA_StyledBackground)
-        self.body.setStyleSheet(self.STYLE_BODY)
-        self.body.setFixedWidth(372)
+        self._theme = desktop_style.normalize_theme(getattr(engine.settings, "theme", "dark"))
+        self.body.setStyleSheet(self.body_style(self._theme))
+        self.body.setFixedWidth(368)
         bl = QVBoxLayout(self.body)
-        bl.setContentsMargins(10, 10, 10, 6)
-        bl.setSpacing(6)
+        bl.setContentsMargins(12, 12, 12, 8)
+        bl.setSpacing(8)
         # 英雄：识别结果 / 候选 / 搜索手动选
-        header = desktop_style.GlassToolbar()
+        self.header = desktop_style.GlassToolbar(theme=self._theme, radius=14.0)
+        header = self.header
         header.setObjectName("champHeader")
         head = QHBoxLayout(header)
         head.setContentsMargins(13, 9, 13, 9)
@@ -790,7 +798,6 @@ class ControlPanel(QWidget):
         search_row.addWidget(self.confirm_hero)
         self.search_feedback = QLabel("未找到英雄，请输入英雄名或从候选项选择")
         self.search_feedback.setWordWrap(True)
-        self.search_feedback.setStyleSheet("color:#ececec;font-weight:600")
         self.search_feedback.hide()
         self.info = QLabel()
         self.info.setMargin(6)
@@ -1258,6 +1265,7 @@ class ControlPanel(QWidget):
         show_win = snap.get("settings", {}).get("show_winrate", True)
         h = snap.get("hero")
         d = self.engine.hero_panel(hid) if hid else None
+        t = desktop_style.tokens(self._theme)
         if h:
             r = (d or {}).get("rank") or {}
             b = self.engine.hero_brief(hid)
@@ -1268,18 +1276,21 @@ class ControlPanel(QWidget):
                 rating.append(f"胜率排名 {b['rank']}/{b.get('total') or '?'}")
             if r.get("pick") is not None:
                 rating.append(f"出场 {_pct(r['pick'])}")
-            hero_html = (f"<b style='font-size:18px'>{escape(h['name'])}</b>　{escape(h['nick'])}<br>"
-                         f"<span style='font-size:11px;color:#c7c7c7'>{' · '.join(rating)}</span>")
-            metric = (f"<b style='font-size:20px;color:#ffffff'>{_pct(r['win'])}</b><br>英雄胜率"
+            hero_html = (f"<b style='font-size:17px;color:{t['ink']}'>{escape(h['name'])}</b>　"
+                         f"<span style='color:{t['muted']}'>{escape(h['nick'])}</span><br>"
+                         f"<span style='font-size:11px;color:{t['muted']}'>{' · '.join(rating)}</span>")
+            metric = (f"<b style='font-size:20px;color:{t['ink']}'>{_pct(r['win'])}</b><br>"
+                      f"<span style='font-size:11px;color:{t['muted']}'>英雄胜率</span>"
                       if show_win and r.get("win") is not None else "")
             alias = h.get("alias") or ""
         else:
-            hero_html = "<b>未识别到英雄，请手动选择</b>"
+            hero_html = f"<b style='color:{t['ink']}'>未识别到英雄，请手动选择</b>"
             metric, alias = "", ""
         if alias != self._portrait_key:
             self._portrait_key = alias
             pic = desktop_style.portrait(alias) if alias else QPixmap()
-            self.portrait.setPixmap(pic if not pic.isNull() else self.btn.icon().pixmap(38, 38))
+            tile = desktop_style.portrait_tile(pic, size=38, radius=10) if not pic.isNull() else self.btn.icon().pixmap(38, 38)
+            self.portrait.setPixmap(tile)
         if self.hero_label.text() != hero_html:
             self.hero_label.setText(hero_html)
         if self.rate_label.text() != metric:
@@ -1300,15 +1311,15 @@ class ControlPanel(QWidget):
             parts.append(f"<b>{advice}</b>")
             pk = recommend.pentakill_text(ev.get("pentakill"), show_win=show_win) if not waiting else ""
             if pk:
-                parts.append(f"<span style='color:#d9d9d9'>{escape(pk)}</span>")
+                parts.append(f"<span style='color:{t['muted']}'>{escape(pk)}</span>")
         limit = getattr(self.engine.settings, "reliable_games", recommend.RELIABLE_GAMES)
-        key = self._view, show_win, limit, getattr(self.engine.icons, "version", 0)
+        key = self._view, show_win, limit, getattr(self.engine.icons, "version", 0), self._theme
         if self._cached_panel is not d or self._detail_key != key:
-            self._details = render_details(d, self.engine.icons, show_win, limit, self._view)
+            self._details = render_details(d, self.engine.icons, show_win, limit, self._view, theme=self._theme)
             self._cached_panel, self._detail_key = d, key
         parts.append(self._details)
         if snap.get("vision", {}).get("blank"):
-            parts.append("<span style='color:#ededed;font-weight:600'>游戏可能是全屏模式，无法识别。请在游戏内设置-窗口模式中选择无边框/窗口。</span>")
+            parts.append(f"<span style='color:{t['warn']};font-weight:600'>游戏可能是全屏模式，无法识别。请在游戏内设置-窗口模式中选择无边框/窗口。</span>")
         status = data_status_html(snap.get("data", {}))
         if self.source.text() != status:
             self.source.setText(status)
@@ -1316,6 +1327,17 @@ class ControlPanel(QWidget):
         if self.info.text() != html:
             self.info.setText(html)
             self._place_body()  # 详情变高：往下长，位置不变
+
+    def set_theme(self, theme: str) -> None:
+        resolved = desktop_style.normalize_theme(theme)
+        if self._theme == resolved:
+            return
+        self._theme = resolved
+        self.body.setStyleSheet(self.body_style(resolved))
+        self.header.set_theme(resolved)
+        self._detail_key = None
+        if self.expanded and self._latest_snap is not None:
+            self.update_from(self._latest_snap)
 
 
 class Overlay:
@@ -1334,6 +1356,9 @@ class Overlay:
         self.timer = QTimer()
         self.timer.timeout.connect(self._tick)
         self.timer.start(250)
+
+    def set_theme(self, theme: str) -> None:
+        self.panel.set_theme(theme)
 
     def set_visible(self, on: bool):
         self.visible = on
@@ -1478,6 +1503,7 @@ def run(make_engine, minimized: bool = False) -> int:
         crashlog.enable(app_home())
 
     engine = make_engine()
+    desktop_style.apply_app_palette(app, getattr(engine.settings, "theme", "dark"))
     engine.start()
     ov = Overlay(engine)
     ov.set_visible(engine.settings.overlay)
