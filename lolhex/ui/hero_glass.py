@@ -92,6 +92,8 @@ class HeroGlassView(QWidget):
             item = self._root.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
             elif item.layout() is not None:
                 self._clear_layout(item.layout())
@@ -99,9 +101,12 @@ class HeroGlassView(QWidget):
     def _clear_layout(self, layout) -> None:
         while layout.count():
             item = layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-            elif item.layout():
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+            elif item.layout() is not None:
                 self._clear_layout(item.layout())
 
     def _set_filter(self, code: str) -> None:
@@ -142,8 +147,10 @@ class HeroGlassView(QWidget):
             for idx, b in enumerate(core):
                 row_frame = QFrame()
                 if idx == 0:
+                    row_frame.setObjectName("leadRow")
                     row_frame.setStyleSheet(
-                        f"QFrame{{background:{t['accent_soft']};border-radius:16px;border:none;}}"
+                        f"QFrame#leadRow{{background:{t['accent_soft']};border-radius:16px;border:none;}}"
+                        "QFrame#leadRow QLabel{background:transparent;}"
                     )
                 else:
                     row_frame.setStyleSheet(
