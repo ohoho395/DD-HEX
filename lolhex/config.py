@@ -175,6 +175,8 @@ class Settings:
     seen_welcome: bool = False
     # 游戏客户端的语言（外服）：zh_CN 中文（国服，繁中台服、马来西亚服简中也认）/ en_US / ja_JP，见 i18n.py
     game_lang: str = "zh_CN"
+    # 界面主题：dark=夜间模式（曜石液态玻璃）/ light=日间模式（冰霜液态玻璃）
+    theme: str = "dark"
     # 匿名使用统计：第一次打开时随机生成的编号（和硬件、账号无关，重装就是新的），发往 aramhex.com 的请求带上（见 cloud.headers）。
     # 界面上不显示；要关就把 config.json 里的 send_usage 改成 false
     install_id: str = ""
@@ -244,6 +246,8 @@ class Settings:
             setattr(s, key, max(low, min(high, value)) if type(value) is int else default)
         from .i18n import normalize_lang
         s.game_lang = normalize_lang(s.game_lang)  # 以前的繁中选项 zh_TW、手改的怪值都当中文
+        if s.theme not in ("dark", "light"):
+            s.theme = "dark"
         # 1.1.7 测试包里曾有勾选框：勾过的读设置时关掉，也不算玩家改的，只有云控能打开
         s.idle_ocr_guard = False
         # 1.1.7 起设置页去掉「识别频率」，空闲时自动按本机认字耗时放慢；以前选的省电、低配改回标准

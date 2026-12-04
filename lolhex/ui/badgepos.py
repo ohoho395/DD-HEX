@@ -1,4 +1,4 @@
-"""设置里「三选一标签位置」旁边的示意图：一张海克斯卡，标签画在选中的位置。"""
+"""设置里「三选一标签位置」旁边的示意图：一张海克斯卡，标签画在选中的位置（支持夜间/日间双主题）。"""
 
 from __future__ import annotations
 
@@ -6,50 +6,61 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from . import desktop_style
+
 POSITIONS = [("top", "卡片上方（默认，压在图标下半）"), ("bottom", "卡片下方（描述下面的空白处）")]
 
 
 class BadgePosPreview(QWidget):
-    def __init__(self, position: str = "top", parent=None):
+    def __init__(self, position: str = "top", parent=None, theme: str = "dark"):
         super().__init__(parent)
         self.position = position
-        self.setFixedSize(112, 150)
+        self._theme = desktop_style.normalize_theme(theme)
+        self.setFixedSize(116, 152)
 
     def set_position(self, position: str) -> None:
         self.position = position
         self.update()
 
-    def paintEvent(self, _):
-        # Load lazily: settings imports this widget before overlay startup.
-        from .overlay import TAG_BEST_SURFACE, TAG_BORDER, TAG_EMPHASIS, TAG_HIGHLIGHT, TAG_MUTED, TAG_TEXT
+    def set_theme(self, theme: str) -> None:
+        resolved = desktop_style.normalize_theme(theme)
+        if self._theme != resolved:
+            self._theme = resolved
+            self.update()
 
+    def paintEvent(self, _):
+        t = desktop_style.tokens(self._theme)
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        card = QRectF(6, 4, 100, 142)
-        p.setPen(QPen(QColor(116, 116, 116), 2))
-        p.setBrush(QColor(26, 26, 26))
-        p.drawRoundedRect(card, 8, 8)
-        p.setPen(QPen(QColor(132, 132, 132), 2))
+        card = QRectF(6, 4, 104, 144)
+        p.setPen(QPen(QColor(t["border"]), 1.4))
+        p.setBrush(QColor(t["card"]))
+        p.drawRoundedRect(card, 14, 14)
+
+        p.setPen(QPen(QColor(t["border_top"] if self._theme == "dark" else t["border"]), 1.5))
         p.setBrush(Qt.NoBrush)
-        p.drawEllipse(QRectF(36, 18, 40, 40))           # 海克斯图标
+        p.drawEllipse(QRectF(38, 18, 40, 40))           # 海克斯图标
+
         p.setPen(Qt.NoPen)
-        p.setBrush(TAG_TEXT)
-        p.drawRect(QRectF(30, 66, 52, 6))                # 名字
-        p.setBrush(TAG_MUTED)
-        for i, w in enumerate((76, 70, 56)):             # 描述
-            p.drawRect(QRectF(56 - w / 2, 80 + 8 * i, w, 3))
-        box = QRectF(20, 40, 72, 22) if self.position != "bottom" else QRectF(20, 110, 72, 22)
-        p.setBrush(TAG_BEST_SURFACE)
-        p.setPen(QPen(TAG_BORDER, 1))
-        p.drawRoundedRect(box, 4, 4)
-        p.fillRect(box.adjusted(2, 2, -2, -box.height() / 2), TAG_HIGHLIGHT)
+        p.setBrush(QColor(t["ink"]))
+        p.drawRoundedRect(QRectF(32, 66, 52, 6), 3, 3)   # 名字
+        p.setBrush(QColor(t["subtle"]))
+        for i, w in enumerate((74, 66, 50)):             # 描述
+            p.drawRoundedRect(QRectF(58 - w / 2, 80 + 8 * i, w, 3), 1.5, 1.5)
+
+        box = QRectF(18, 40, 80, 22) if self.position != "bottom" else QRectF(18, 112, 80, 22)
+        p.setBrush(QColor(t["card_best"]))
+        p.setPen(QPen(QColor(t["card_best_border"]), 1.1))
+        p.drawRoundedRect(box, 11, 11)
+
         p.setPen(Qt.NoPen)
-        p.setBrush(TAG_EMPHASIS)
-        p.drawRoundedRect(QRectF(box.left()+3, box.top()+5, 2, 12), 1, 1)
+        p.setBrush(QColor(t["accent"]))
+        p.drawEllipse(QRectF(box.left() + 7, box.center().y() - 2.5, 5, 5))
+
         f = QFont("Microsoft YaHei UI")
         f.setPixelSize(11)
         f.setBold(True)
         p.setFont(f)
-        p.setPen(TAG_EMPHASIS)
-        p.drawText(box, Qt.AlignCenter, "首选  58%")
+        p.setPen(QColor(t["accent"] if self._theme == "dark" else t["ink"]))
+        p.drawText(box.adjusted(10, 0, -4, 0), Qt.AlignCenter, "首选 58%")
         p.end()

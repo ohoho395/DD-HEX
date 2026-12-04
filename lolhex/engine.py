@@ -177,7 +177,8 @@ class Engine:
             s = copy.deepcopy(self.state)
         s["data"] = self.store.status()
         s["settings"] = {"show_winrate": self.settings.show_winrate, "badge_position": self.settings.badge_position,
-                         "overlay_on_demand": self.settings.overlay_on_demand}
+                         "overlay_on_demand": self.settings.overlay_on_demand,
+                         "theme": getattr(self.settings, "theme", "dark")}
         s["hero"] = self.store.heroes.get(s["hero_id"] or "")
         s["candidates"] = [self.store.heroes.get(h, {"id": h}) for h in s["hero_candidates"]]
         return s
