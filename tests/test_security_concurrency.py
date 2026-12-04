@@ -53,11 +53,7 @@ def test_detector_handles_concurrent_reset_calibration_without_attribute_error(t
     matcher = NameMatcher({"1": "虚幻武器"})
     det = AugmentDetector(matcher, tmp_path / "cal.json")
     rect = Rect(0, 0, 1920, 1080)
-    det.calibration = Calibration(
-        width=1920, height=1080,
-        boxes=((0.10, 0.40, 0.28, 0.45), (0.40, 0.40, 0.58, 0.45), (0.70, 0.40, 0.88, 0.45)),
-        confirmed=True,
-    )
+    det.calibration = Calibration.default(1920, 1080)
     det.reset_calibration()
     assert det.strip_rect(rect) is None
     assert det._read_strip(np.zeros((60, 1600, 3), dtype=np.uint8), rect) is None
@@ -208,9 +204,9 @@ def test_rank_grade_and_recommend_handle_out_of_range_and_null_win(store):
         augments=store.augments,
         ranks={"heroes": {"17": {"win": 0.52}},
                "augments": {"1029": {"games": 500, "win": None}, "2128": {"games": 500, "win": 0.55}}},
-        hero=lambda hid: None,
-        hero_augments=lambda hid: None,
-        hero_detail=lambda hid: None,
+        hero=lambda hid, **kw: None,
+        hero_augments=lambda hid, **kw: None,
+        hero_detail=lambda hid, **kw: None,
     )
     ev = recommend.evaluate(fake_store, "17", ["1029", "2128", None])
     assert ev["hero_id"] == "17" and len(ev["slots"]) == 3
