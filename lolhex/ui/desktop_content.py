@@ -7,12 +7,12 @@ from ..data.tencent import RARITY_CN
 from . import desktop_style
 
 
-INK = "#F3F6FA"
-MUTED = "#9AA5B8"
+INK = "#F4F7FB"
+MUTED = "#9AA5BA"
 ACCENT = "#5EEAD4"
 SHEET = "#121620"
 HEADER = "#171C28"
-LEADING = "#122625"
+LEADING = "#163033"
 
 
 def _palette(theme: str = "dark") -> dict:
@@ -48,7 +48,7 @@ def _table(headings, rows, numeric=(), *, compact=False, emphasize_first=False, 
 
     def row(cells, fill, header=False):
         out = []
-        rule = t["rule_header"] if header else t["rule"]
+        rule = t["rule_header"] if header else t["rule_hex"]
         bg = f" bgcolor='{fill}'" if fill else ""
         for i, cell in enumerate(cells):
             align = "right" if i in numeric else "left"
@@ -59,7 +59,7 @@ def _table(headings, rows, numeric=(), *, compact=False, emphasize_first=False, 
 
     return (f"<table width='100%' cellspacing='0' cellpadding='{pad}' style='border-collapse:collapse'>"
             + row(headings, None, header=True)
-            + "".join(row(cells, t["card_best"] if i == 0 and emphasize_first else None)
+            + "".join(row(cells, t["card_best_hex"] if i == 0 and emphasize_first else None)
                       for i, cells in enumerate(rows)) + "</table>")
 
 
@@ -178,6 +178,138 @@ def _other_items(d, icons, show_win, compact, *, t):
         return ""
     return _heading("其他装备", t=t) + _table(["类型", "装备"] + (["胜率"] if show_win else []),
                                             rows, numeric=(2,), compact=compact, t=t)
+
+
+def _short_item_name(name: str) -> str:
+    n = str(name or "").strip()
+    if "的" in n and len(n) > 4:
+        tail = n.split("的")[-1]
+        if len(tail) >= 2:
+            return tail[:4]
+    return n[:5]
+
+
+def _glass_core_column(d, icons, show_win, *, t):
+    builds = (d.get("builds") or {})
+    core = (builds.get("core") or [])[:3]
+    parts = []
+    if core:
+        header = ("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+                  f"<td style='padding:4px 4px 10px'>{_text('核心三件', size=13, color=t['muted'])}</td>"
+                  f"<td align='right' style='padding:4px 4px 10px'>{_text('胜率' if show_win else '出场率', size=12, color=t['subtle'])}</td>"
+                  "</tr></table>")
+        rows = []
+        for idx, b in enumerate(core):
+            entries = (b.get("items") or [])[:3]
+            arrow = f" <span style='color:{t['subtle']};font-size:11px'>→</span> " if b.get("ordered") is True else " "
+            imgs = arrow.join(_icon(icons, it, "item", 28) for it in entries if _icon(icons, it, "item", 28))
+            names = " · ".join(_short_item_name(it.get("name") or it.get("id") or "") for it in entries)
+            left = (imgs + "　" if imgs else "") + _text(names, size=13, color=t["ink"], bold=idx == 0)
+            metric_val = _pct(b.get("win")) if show_win else _pct(b.get("pick"))
+            right = _text(metric_val, size=14, color=t["accent"] if idx == 0 else t["muted"], bold=idx == 0)
+            bg = f" bgcolor='{t['card_best_hex']}'" if idx == 0 else ""
+            rows.append(f"<tr><td{bg} valign='middle' style='padding:10px 10px;border-bottom:1px solid {t['rule_hex']}'>{left}</td>"
+                        f"<td{bg} valign='middle' align='right' width='68' style='padding:10px 10px;border-bottom:1px solid {t['rule_hex']}'>{right}</td></tr>")
+        parts.append(header + "<table width='100%' cellspacing='0' cellpadding='0' style='border-collapse:collapse'>"
+                     + "".join(rows) + "</table>")
+
+    # Compact 3-column quick strip: Summoners | Skills | Starter & Boots
+    spells = d.get("summoners") or []
+    spell_name, spell_rate = "—", ""
+    if spells:
+        pair = spells[0].get("spells") or []
+        spell_name = " + ".join(_short_item_name(s.get("name") or "") for s in pair[:2]) or "—"
+        spell_rate = _pct(spells[0].get("win")) if show_win else _pct(spells[0].get("pick"))
+
+    skills = d.get("skills") or []
+    skill_text, skill_rate = "—", ""
+    if skills:
+        keys = [k for k in (skills[0].get("max") or []) if k in ("Q", "W", "E")]
+        if keys:
+            skill_text = " ".join(f"{role} {k}" for role, k in zip(("主", "副"), keys))
+        if show_win and skills[0].get("win") is not None:
+            skill_rate = _pct(skills[0].get("win"))
+
+    start_entries = builds.get("start") or []
+    shoe_entries = builds.get("shoes") or []
+    gear_parts = []
+    gear_rate = ""
+    if start_entries:
+        its = start_entries[0].get("items") or ([start_entries[0]["item"]] if start_entries[0].get("item") else [])
+        if its:
+            gear_parts.append(_short_item_name(its[0].get("name") or ""))
+    if shoe_entries:
+        its = shoe_entries[0].get("items") or ([shoe_entries[0]["item"]] if shoe_entries[0].get("item") else [])
+        if its:
+            gear_parts.append(_short_item_name(its[0].get("name") or ""))
+        if show_win and shoe_entries[0].get("win") is not None:
+            gear_rate = _pct(shoe_entries[0].get("win"))
+    gear_text = " · ".join(p for p in gear_parts if p) or "—"
+
+    strip = (
+        f"<div style='margin-top:16px'>"
+        f"<table width='100%' cellspacing='0' cellpadding='10' bgcolor='{t['inset_hex']}' style='border-collapse:collapse'>"
+        f"<tr>"
+        f"<td width='34%' valign='top' style='border-right:1px solid {t['rule_hex']}'>"
+        f"{_text('召唤师', size=11, color=t['subtle'])}<br>"
+        f"{_text(spell_name, size=13, color=t['ink'], bold=True)}<br>"
+        f"{_text(spell_rate, size=12, color=t['accent'], bold=True)}</td>"
+        f"<td width='32%' valign='top' style='border-right:1px solid {t['rule_hex']}'>"
+        f"{_text('加点顺序', size=11, color=t['subtle'])}<br>"
+        f"{_text(skill_text, size=13, color=t['ink'], bold=True)}<br>"
+        f"{_text(skill_rate, size=12, color=t['muted'])}</td>"
+        f"<td width='34%' valign='top'>"
+        f"{_text('出门 / 鞋子', size=11, color=t['subtle'])}<br>"
+        f"{_text(gear_text, size=13, color=t['ink'], bold=True)}<br>"
+        f"{_text(gear_rate, size=12, color=t['muted'])}</td>"
+        f"</tr></table></div>"
+    )
+    parts.append(strip)
+    return "".join(parts)
+
+
+def _glass_augments_column(d, reliable_games, *, t):
+    qualified, low = split_augment_samples(d.get("augments", []), reliable_games)
+    blocks = []
+    for label, rows in (("推荐海克斯", qualified[:8]), ("小样本参考", low[:3])):
+        if not rows:
+            continue
+        limit = f"门槛 {reliable_games:,} 局" if label == "推荐海克斯" else f"不足 {reliable_games:,} 局"
+        header = ("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+                  f"<td style='padding:4px 4px 8px'>{_text(label, size=13, color=t['muted'])}</td>"
+                  f"<td align='right' style='padding:4px 4px 8px'>{_text(limit, size=11, color=t['subtle'])}</td>"
+                  "</tr></table>")
+        lines = []
+        for a in rows:
+            games = a.get("evidence_games") or a.get("games") or 0
+            count = f"{games / 10000:.1f}万" if games >= 10000 else f"{games:,} 局"
+            rc = a.get("rarity")
+            rcol = _rarity_color(rc, t)
+            dot = f"<span style='color:{rcol};font-size:10px'>●</span> " if rc else ""
+            strong = label == "推荐海克斯" and (a.get("delta") or 0) > 0
+            delta_txt = f"{a['delta']:+.1f}"
+            lines.append(
+                f"<tr>"
+                f"<td valign='middle' style='padding:7px 4px;border-bottom:1px solid {t['rule_hex']}'>{dot}{_text(a['name'], size=13, color=t['ink'])}</td>"
+                f"<td valign='middle' align='right' width='64' style='padding:7px 4px;border-bottom:1px solid {t['rule_hex']}'>{_text(count, size=11, color=t['subtle'])}</td>"
+                f"<td valign='middle' align='right' width='52' style='padding:7px 4px;border-bottom:1px solid {t['rule_hex']}'>{_text(delta_txt, size=13, color=t['accent'] if strong else t['muted'], bold=strong)}</td>"
+                f"</tr>"
+            )
+        blocks.append(header + "<table width='100%' cellspacing='0' cellpadding='0' style='border-collapse:collapse'>"
+                      + "".join(lines) + "</table>")
+    return "<div style='margin-top:0'>" + "<div style='height:12px'></div>".join(blocks) + "</div>" if blocks else ""
+
+
+def hero_glass_html(d, icons, show_win, reliable_games=recommend.RELIABLE_GAMES, *, compact=False, theme="dark"):
+    """Liquid Glass minimalist 2-column hero view matching the approved design."""
+    t = _palette(theme)
+    left = _glass_core_column(d, icons, show_win, t=t)
+    right = _glass_augments_column(d, reliable_games, t=t)
+    if not compact and left and right:
+        return ("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+                f"<td width='51%' valign='top'>{left}</td><td width='4%'></td>"
+                f"<td width='45%' valign='top'>{right}</td></tr></table>")
+    return left + ("<br>" if left and right else "") + right or _text("当前英雄暂无装备或海克斯资料", color=t["muted"])
 
 
 def hero_html(d, icons, show_win, reliable_games=recommend.RELIABLE_GAMES, *, compact=False, theme="dark"):

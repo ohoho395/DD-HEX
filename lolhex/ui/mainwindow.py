@@ -229,27 +229,32 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(desktop_style.style_sheet(self._theme))
         self.setMinimumSize(360, 260)
 
-        root = QWidget()
+        self._ambient = desktop_style.AmbientSurface(theme=self._theme)
+        root = self._ambient
         root.setObjectName("desktop")
         lay = QVBoxLayout(root)
-        lay.setContentsMargins(18, 14, 18, 12)
-        lay.setSpacing(12)
+        lay.setContentsMargins(24, 18, 24, 14)
+        lay.setSpacing(16)
 
         self.tabs = QTabWidget()
-        self.toolbar = desktop_style.GlassToolbar(theme=self._theme)
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(10)
+
+        self.toolbar = desktop_style.GlassToolbar(theme=self._theme, radius=24.0)
         toolbar = self.toolbar
         head = QHBoxLayout(toolbar)
-        head.setContentsMargins(14, 6, 12, 6)
-        head.setSpacing(6)
+        head.setContentsMargins(10, 5, 10, 5)
+        head.setSpacing(4)
         logo = QLabel()
-        logo.setPixmap(app_icon().pixmap(30, 30))
+        logo.setPixmap(app_icon().pixmap(28, 28))
         head.addWidget(logo)
         brand = QLabel("DD HEX")
         brand.setObjectName("toolbarBrand")
         head.addWidget(brand)
-        head.addSpacing(12)
+        head.addSpacing(8)
         self.navigation = QButtonGroup(self)
-        for page, title in enumerate(("英雄资料", "海克斯选择", "设置")):
+        for page, title in enumerate(("英雄", "选卡", "设置")):
             button = QPushButton(title)
             button.setObjectName("toolbarNav")
             button.setCheckable(True)
@@ -258,18 +263,19 @@ class MainWindow(QMainWindow):
         self.navigation.idClicked.connect(self.tabs.setCurrentIndex)
         self.navigation.button(0).setChecked(True)
         self.tabs.currentChanged.connect(lambda i: self.navigation.button(i).setChecked(True))
-        head.addStretch(1)
+        top_row.addWidget(toolbar, 0)
+        top_row.addStretch(1)
 
         self.search = QLineEdit()
         self.search.setObjectName("toolbarSearch")
         self.search.setPlaceholderText("搜索英雄")
         self.search.setToolTip("搜索英雄名字、拼音或外号（Ctrl+F）")
         self.search.setAccessibleName("搜索英雄")
-        self.search.setMinimumWidth(85)
-        self.search.setMaximumWidth(218)
+        self.search.setMinimumWidth(140)
+        self.search.setMaximumWidth(220)
         self.search.setClearButtonEnabled(True)
         self.search.returnPressed.connect(self._search_pick)
-        head.addWidget(self.search, 2)
+        top_row.addWidget(self.search, 0)
         focus_search = QAction(self)
         focus_search.setShortcut(QKeySequence.StandardKey.Find)
         focus_search.triggered.connect(lambda: self.search.setFocus(Qt.ShortcutFocusReason))
@@ -280,23 +286,24 @@ class MainWindow(QMainWindow):
         self.btn_theme.setToolTip("切换夜间模式 / 日间模式")
         self.btn_theme.setCursor(Qt.PointingHandCursor)
         self.btn_theme.clicked.connect(self._toggle_theme)
-        head.addWidget(self.btn_theme)
+        top_row.addWidget(self.btn_theme)
 
         self.btn_comm = QPushButton()
         self.btn_comm.clicked.connect(self._open_primary)
-        head.addWidget(self.btn_comm)
+        top_row.addWidget(self.btn_comm)
         self._show_primary()
         more = QPushButton("⋯")
+        more.setObjectName("iconBtn")
         more.setAccessibleName("更多操作")
         more.setToolTip("更多操作")
-        more.setFixedWidth(34)
+        more.setFixedSize(34, 34)
         menu = QMenu(more)
         menu.addAction("清除已选英雄", lambda: self.engine.set_hero(None))
         menu.addAction("切换夜间 / 日间模式", self._toggle_theme)
         menu.addAction("使用帮助", self._open_help)
         more.clicked.connect(lambda: menu.exec(more.mapToGlobal(more.rect().bottomLeft())))
-        head.addWidget(more)
-        lay.addWidget(toolbar)
+        top_row.addWidget(more)
+        lay.addLayout(top_row)
 
         # 有新版本时才显示
         self.update_bar = _card()
@@ -339,11 +346,16 @@ class MainWindow(QMainWindow):
         self.data_progress = _progress_bar()  # 下载统计数据时显示
         scl.addWidget(self.data_progress)
 
-        # 英雄
+        # 英雄与主体统一放在一整块液态玻璃主面板内
+        self.main_glass = desktop_style.GlassPanel(theme=self._theme, radius=26.0)
+        glass_lay = QVBoxLayout(self.main_glass)
+        glass_lay.setContentsMargins(20, 14, 20, 14)
+        glass_lay.setSpacing(10)
+
         hc = QFrame()
         hc.setObjectName("heroBand")
         hl = QVBoxLayout(hc)
-        hl.setContentsMargins(14, 10, 16, 10)
+        hl.setContentsMargins(4, 4, 4, 14)
         summary = QHBoxLayout()
         summary.setSpacing(14)
         self.hero_portrait = QLabel()
@@ -385,7 +397,7 @@ class MainWindow(QMainWindow):
         self.my_rank_label = QLabel()
         hl.addWidget(self.my_rank_label)
         self.my_rank_label.hide()
-        lay.addWidget(hc)
+        glass_lay.addWidget(hc)
         self.tab_hero = QLabel()
         self.tab_hero.setTextFormat(Qt.RichText)
         self.tab_hero.setWordWrap(True)
@@ -466,7 +478,8 @@ class MainWindow(QMainWindow):
             settings_title.setVisible(is_settings)
 
         self.tabs.currentChanged.connect(_on_tab_changed)
-        lay.addWidget(self.tabs, 1)
+        glass_lay.addWidget(self.tabs, 1)
+        lay.addWidget(self.main_glass, 1)
         lay.addWidget(sc)
         # 小屏或高缩放时保留完整内容，允许滚动，不让底部操作落到屏幕外。
         root.setMinimumWidth(640)
@@ -1012,6 +1025,10 @@ class MainWindow(QMainWindow):
             desktop_style.apply_app_palette(app, resolved)
         self.setPalette(desktop_style.palette(resolved))
         self.setStyleSheet(desktop_style.style_sheet(resolved))
+        if hasattr(self, "_ambient"):
+            self._ambient.set_theme(resolved)
+        if hasattr(self, "main_glass"):
+            self.main_glass.set_theme(resolved)
         if hasattr(self, "toolbar"):
             self.toolbar.set_theme(resolved)
         for box in getattr(self, "_themed_checkboxes", ()):
@@ -1430,9 +1447,9 @@ class MainWindow(QMainWindow):
                            (snap.get("offer") or {}).get("pending_columns"))
 
     def _hero_html(self, d, show_win) -> str:
-        from .desktop_content import hero_html
-        return hero_html(d, self.engine.icons, show_win, self.engine.settings.reliable_games,
-                         compact=self.width() < 900, theme=getattr(self, "_theme", "dark"))
+        from .desktop_content import hero_glass_html
+        return hero_glass_html(d, self.engine.icons, show_win, self.engine.settings.reliable_games,
+                               compact=self.width() < 900, theme=getattr(self, "_theme", "dark"))
 
     def _render_offer(self, ev, show_win, pending=None):
         from .desktop_content import offer_html

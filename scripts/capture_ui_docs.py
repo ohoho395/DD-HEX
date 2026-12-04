@@ -88,6 +88,7 @@ def main() -> None:
     panel = ov.panel
     panel.expanded = True
     snap = engine.snapshot()
+    panel.pages.button(0).setChecked(True)
     panel._switch_page(0)
     panel.update_from(snap)
     panel.body.show()
@@ -95,6 +96,7 @@ def main() -> None:
     _settle(app)
     pm_build = panel.body.grab()
 
+    panel.pages.button(1).setChecked(True)
     panel._switch_page(1)
     panel.update_from(snap)
     panel.body.adjustSize()
