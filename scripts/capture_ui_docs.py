@@ -37,6 +37,18 @@ def _compose_side_by_side(left: QPixmap, right: QPixmap, bg: QColor, pad: int = 
     return canvas
 
 
+def _grab_settled(win, app: QApplication, path: Path) -> None:
+    win.refresh()
+    _settle(app, 650)
+    if getattr(win, "web_host", None) is not None:
+        from PySide6.QtCore import QEventLoop
+        loop = QEventLoop()
+        win.web_host.view.page().runJavaScript("1", lambda _res: loop.quit())
+        loop.exec()
+        _settle(app, 450)
+    win.grab().save(str(path))
+
+
 def main() -> None:
     out_dir = ROOT / "docs" / "liquid-glass"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -71,21 +83,15 @@ def main() -> None:
 
     # 1. Hero (Night mode)
     win.tabs.setCurrentIndex(0)
-    win.refresh()
-    _settle(app, 500)
-    win.grab().save(str(out_dir / "Hero-Dark.png"))
+    _grab_settled(win, app, out_dir / "Hero-Dark.png")
 
     # 2. Choice (Night mode)
     win.tabs.setCurrentIndex(1)
-    win.refresh()
-    _settle(app, 500)
-    win.grab().save(str(out_dir / "Choice-Dark.png"))
+    _grab_settled(win, app, out_dir / "Choice-Dark.png")
 
     # 3. Settings (Night mode)
     win.tabs.setCurrentIndex(2)
-    win.refresh()
-    _settle(app, 500)
-    win.grab().save(str(out_dir / "Settings-Dark.png"))
+    _grab_settled(win, app, out_dir / "Settings-Dark.png")
 
     # 4. Overlay side-by-side (Night mode: Loadout + Augments)
     panel = ov.panel
@@ -110,15 +116,11 @@ def main() -> None:
     # 5. Hero (Day mode)
     win.apply_theme("light", save=False)
     win.tabs.setCurrentIndex(0)
-    win.refresh()
-    _settle(app)
-    win.grab().save(str(out_dir / "Hero-Light.png"))
+    _grab_settled(win, app, out_dir / "Hero-Light.png")
 
     # 6. Settings (Day mode)
     win.tabs.setCurrentIndex(2)
-    win.refresh()
-    _settle(app)
-    win.grab().save(str(out_dir / "Settings-Light.png"))
+    _grab_settled(win, app, out_dir / "Settings-Light.png")
 
     engine.stop()
     win.close()
