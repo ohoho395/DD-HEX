@@ -197,16 +197,11 @@ def test_settings_load_sanitizes_malformed_types_and_ranges(tmp_path):
     assert s.theme == "dark"
 
 
-def test_rank_grade_and_recommend_handle_out_of_range_and_null_win(store):
+def test_rank_grade_and_recommend_handle_out_of_range_and_null_win(store, monkeypatch):
     assert rank_grade(200, 170) == "D"
-    fake_store = SimpleNamespace(
-        heroes=store.heroes,
-        augments=store.augments,
-        ranks={"heroes": {"17": {"win": 0.52}},
-               "augments": {"1029": {"games": 500, "win": None}, "2128": {"games": 500, "win": 0.55}}},
-        hero=lambda hid, **kw: None,
-        hero_augments=lambda hid, **kw: None,
-        hero_detail=lambda hid, **kw: None,
-    )
-    ev = recommend.evaluate(fake_store, "17", ["1029", "2128", None])
+    monkeypatch.setattr(store, "ranks", {
+        **store.ranks,
+        "augments": {"1029": {"games": 500, "win": None}, "2128": {"games": 500, "win": 0.55}},
+    })
+    ev = recommend.evaluate(store, "17", ["1029", "2128", None])
     assert ev["hero_id"] == "17" and len(ev["slots"]) == 3
