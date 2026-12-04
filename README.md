@@ -8,9 +8,11 @@
 
 桌面主窗口与游戏内浮窗升级为液态玻璃极简风格，支持顶部胶囊栏与设置页一键切换 **夜间模式 / 日间模式** 并持久保存；补齐稀有度色点与统一的薄荷绿首选锚点，并加固了并发线程安全与更新下载校验。
 
-![英雄资料页](docs/graphite/Hero.png)
+![英雄资料页（夜间模式）](docs/liquid-glass/Hero-Dark.png)
 
-[选卡页](docs/graphite/Choice.png) · [设置页](docs/graphite/Settings.png) · [游戏内助手展开效果](docs/graphite/Overlay.png)
+![英雄资料页（日间模式）](docs/liquid-glass/Hero-Light.png)
+
+[选卡页](docs/liquid-glass/Choice-Dark.png) · [设置页（夜间）](docs/liquid-glass/Settings-Dark.png) · [设置页（日间）](docs/liquid-glass/Settings-Light.png) · [游戏内助手展开效果](docs/liquid-glass/Overlay-Dark.png)
 
 ## 第一版改动
 
