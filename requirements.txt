@@ -8,5 +8,6 @@ opencv-python==5.0.0.93
 rapidocr==3.9.2
 onnxruntime==1.30.0
 PySide6-Essentials==6.11.2
+PySide6-Addons==6.11.2
 # 测试
 pytest

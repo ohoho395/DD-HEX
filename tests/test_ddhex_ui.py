@@ -170,3 +170,16 @@ def test_theme_toggle_switches_between_night_and_day_modes_and_persists(window):
     assert engine.settings.theme == "dark"
     assert w.btn_theme.text() == "夜间模式"
     assert Settings.load().theme == "dark"
+
+
+def test_web_ui_state_payload_contains_hero_offer_and_settings(window):
+    from lolhex.ui import web_ui
+    w, engine, _ = window
+    snap = engine.snapshot()
+    d = engine.hero_panel(snap["hero_id"])
+    payload = web_ui.build_state_payload(w, snap, d)
+    assert payload["theme"] == "dark"
+    assert payload["hero"]["name"]
+    assert payload["hero_panel"]["core"]
+    assert payload["offer"]["slots"]
+    assert payload["settings"]["smoothing_games"] == engine.settings.smoothing_games

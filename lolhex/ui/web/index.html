@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DD HEX</title>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      font-family: "Microsoft YaHei UI", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+      user-select: none;
+    }
+    button, input, select { font-family: inherit; }
+
+    /* ==================== 夜间模式（曜石液态玻璃） ==================== */
+    body.theme-dark {
+      background:
+        radial-gradient(620px 380px at 14% 10%, rgba(96, 165, 250, 0.22), transparent 62%),
+        radial-gradient(520px 360px at 88% 16%, rgba(192, 132, 252, 0.19), transparent 60%),
+        radial-gradient(560px 420px at 52% 94%, rgba(52, 211, 153, 0.14), transparent 62%),
+        linear-gradient(145deg, #07090E 0%, #0D111A 52%, #080A10 100%);
+      color: #F8FAFC;
+      --g-text: rgba(255, 255, 255, 0.94);
+      --g-sub: rgba(255, 255, 255, 0.52);
+      --g-mute: rgba(255, 255, 255, 0.34);
+      --g-line: rgba(255, 255, 255, 0.08);
+      --g-hover: rgba(255, 255, 255, 0.065);
+      --g-pill-bg: rgba(255, 255, 255, 0.11);
+      --g-pill-active-bg: rgba(255, 255, 255, 0.94);
+      --g-pill-active-text: #0B0D12;
+      --g-surface: linear-gradient(155deg, rgba(255,255,255,0.11) 0%, rgba(255,255,255,0.035) 55%, rgba(255,255,255,0.06) 100%);
+      --g-surface-soft: linear-gradient(155deg, rgba(255,255,255,0.065) 0%, rgba(255,255,255,0.02) 100%);
+      --g-rim: rgba(255, 255, 255, 0.20);
+      --g-rim-top: rgba(255, 255, 255, 0.40);
+      --g-shadow: 0 28px 64px rgba(0, 0, 0, 0.56), 0 2px 10px rgba(0, 0, 0, 0.28);
+      --g-accent: #5EEAD4;
+      --g-accent-soft: rgba(94, 234, 212, 0.14);
+      --g-accent-rim: rgba(94, 234, 212, 0.55);
+      --g-dropdown: #141925;
+      --g-warn: #FCA5A5;
+      --r-prismatic: #C084FC;
+      --r-gold: #F5B942;
+      --r-silver: #94A3B8;
+    }
+
+    /* ==================== 日间模式（冰霜液态玻璃） ==================== */
+    body.theme-light {
+      background:
+        radial-gradient(640px 380px at 14% 10%, rgba(125, 211, 252, 0.56), transparent 60%),
+        radial-gradient(540px 360px at 88% 16%, rgba(216, 180, 254, 0.46), transparent 58%),
+        radial-gradient(560px 420px at 50% 95%, rgba(167, 243, 208, 0.45), transparent 60%),
+        linear-gradient(145deg, #E7EEF7 0%, #EEF2F9 52%, #E4EAF4 100%);
+      color: #0F172A;
+      --g-text: rgba(15, 23, 42, 0.92);
+      --g-sub: rgba(15, 23, 42, 0.54);
+      --g-mute: rgba(15, 23, 42, 0.36);
+      --g-line: rgba(15, 23, 42, 0.08);
+      --g-hover: rgba(255, 255, 255, 0.46);
+      --g-pill-bg: rgba(255, 255, 255, 0.52);
+      --g-pill-active-bg: rgba(15, 23, 42, 0.90);
+      --g-pill-active-text: #FFFFFF;
+      --g-surface: linear-gradient(155deg, rgba(255,255,255,0.74) 0%, rgba(255,255,255,0.40) 55%, rgba(255,255,255,0.58) 100%);
+      --g-surface-soft: linear-gradient(155deg, rgba(255,255,255,0.58) 0%, rgba(255,255,255,0.28) 100%);
+      --g-rim: rgba(255, 255, 255, 0.80);
+      --g-rim-top: rgba(255, 255, 255, 0.96);
+      --g-shadow: 0 24px 56px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.06);
+      --g-accent: #059669;
+      --g-accent-soft: rgba(16, 185, 129, 0.14);
+      --g-accent-rim: rgba(16, 185, 129, 0.45);
+      --g-dropdown: #F8FBFF;
+      --g-warn: #DC2626;
+      --r-prismatic: #9333EA;
+      --r-gold: #D97706;
+      --r-silver: #64748B;
+    }
+
+    .app {
+      min-height: 100vh;
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 20px 22px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* 悬浮液态玻璃胶囊 */
+    .lg-capsule {
+      background: var(--g-surface);
+      backdrop-filter: blur(24px) saturate(190%);
+      -webkit-backdrop-filter: blur(24px) saturate(190%);
+      border: 1px solid var(--g-rim);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.20), inset 0 1px 0 var(--g-rim-top);
+    }
+
+    /* 主液态玻璃面板 */
+    .lg-panel {
+      background: var(--g-surface);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      border: 1px solid var(--g-rim);
+      border-radius: 26px;
+      box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-rim-top), inset 0 -1px 0 rgba(255,255,255,0.04);
+      position: relative;
+      overflow: hidden;
+    }
+    .lg-panel::before {
+      content: "";
+      position: absolute; inset: 0;
+      background: radial-gradient(120% 55% at 22% -10%, rgba(255, 255, 255, 0.18), transparent 55%);
+      pointer-events: none;
+    }
+
+    .lg-inset {
+      background: var(--g-surface-soft);
+      border: 1px solid var(--g-line);
+      border-radius: 18px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    /* 顶栏 */
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .nav-dock {
+      border-radius: 999px; padding: 5px 8px 5px 6px;
+      display: flex; align-items: center; gap: 4px;
+    }
+    .dd-badge {
+      width: 32px; height: 32px; border-radius: 999px;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 12px; letter-spacing: -0.03em;
+      background: linear-gradient(145deg, rgba(255,255,255,0.24), rgba(255,255,255,0.06));
+      border: 1px solid var(--g-rim);
+      color: var(--g-text);
+      margin-right: 4px;
+    }
+    .nav-btn {
+      border: none; background: transparent; color: var(--g-sub);
+      padding: 6px 16px; border-radius: 999px; font-size: 13px; font-weight: 500;
+      cursor: pointer; transition: all 0.18s ease;
+    }
+    .nav-btn:hover { color: var(--g-text); background: var(--g-hover); }
+    .nav-btn.active {
+      background: var(--g-pill-active-bg); color: var(--g-pill-active-text); font-weight: 600;
+    }
+
+    .top-right { display: flex; align-items: center; gap: 8px; position: relative; }
+    .search-box {
+      border-radius: 999px; padding: 7px 14px;
+      display: flex; align-items: center; gap: 8px; width: 204px;
+    }
+    .search-box svg { width: 14px; height: 14px; color: var(--g-sub); flex-shrink: 0; }
+    .search-box input {
+      border: none; outline: none; background: transparent;
+      color: var(--g-text); font-size: 12.5px; width: 100%;
+    }
+    .search-box input::placeholder { color: var(--g-mute); }
+    .search-results {
+      position: absolute; top: 44px; left: 0; width: 224px; max-height: 260px; overflow-y: auto;
+      background: var(--g-dropdown); border: 1px solid var(--g-rim);
+      border-radius: 16px; padding: 6px; z-index: 50;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+      display: none;
+    }
+    .search-results.open { display: block; }
+    .search-item {
+      padding: 7px 10px; border-radius: 10px; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; font-size: 12.5px;
+      color: var(--g-text);
+    }
+    .search-item:hover { background: var(--g-hover); }
+    .search-item span:last-child { color: var(--g-sub); font-size: 11px; }
+
+    .theme-btn {
+      border-radius: 999px; padding: 7px 14px; font-size: 12px; font-weight: 500;
+      color: var(--g-text); cursor: pointer; transition: all 0.18s ease;
+    }
+    .theme-btn:hover { border-color: var(--g-accent-rim); }
+
+    /* 主体内容 */
+    .panel-inner { padding: 24px 26px 22px; position: relative; z-index: 1; }
+    .hero-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding-bottom: 18px; border-bottom: 1px solid var(--g-line);
+    }
+    .hero-left { display: flex; align-items: center; gap: 15px; min-width: 0; }
+    .hero-avatar {
+      width: 56px; height: 56px; border-radius: 16px; object-fit: cover; flex-shrink: 0;
+      border: 1px solid rgba(255,255,255,0.34);
+      box-shadow: 0 8px 20px rgba(0,0,0,0.30);
+    }
+    .hero-avatar-fallback {
+      width: 56px; height: 56px; border-radius: 16px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px;
+      background: var(--g-pill-bg); border: 1px solid var(--g-rim); color: var(--g-text);
+    }
+    .hero-title-row { display: flex; align-items: center; gap: 9px; }
+    .hero-name { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; color: var(--g-text); }
+    .grade-pill {
+      padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: var(--g-accent-soft); color: var(--g-accent);
+    }
+    .hero-sub { font-size: 12px; color: var(--g-sub); margin-top: 4px; font-variant-numeric: tabular-nums; }
+
+    .hero-right { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+    .win-block { text-align: right; }
+    .win-label { font-size: 11px; color: var(--g-sub); }
+    .win-value { font-size: 32px; font-weight: 300; letter-spacing: -0.03em; line-height: 1.05; color: var(--g-text); font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .win-value span { font-size: 15px; opacity: 0.6; }
+
+    .pill-select {
+      appearance: none; -webkit-appearance: none;
+      background: var(--g-pill-bg); color: var(--g-text);
+      border: 1px solid var(--g-line); border-radius: 999px;
+      padding: 7px 28px 7px 14px; font-size: 12px; cursor: pointer; outline: none;
+      background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+      background-position: calc(100% - 14px) 52%, calc(100% - 9px) 52%;
+      background-size: 5px 5px, 5px 5px;
+      background-repeat: no-repeat;
+    }
+    .pill-select option { background: var(--g-dropdown); color: var(--g-text); }
+
+    /* 核心三件 */
+    .sec { margin-top: 20px; }
+    .sec-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 6px 10px; font-size: 12px; color: var(--g-sub);
+    }
+    .sec-head-right { font-size: 11px; color: var(--g-mute); }
+
+    .route-list { display: flex; flex-direction: column; gap: 6px; }
+    .route-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 14px; border-radius: 16px; transition: background 0.16s ease;
+    }
+    .route-row:hover { background: var(--g-hover); }
+    .route-row.lead { background: var(--g-accent-soft); }
+    .route-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .item-icon {
+      width: 28px; height: 28px; border-radius: 8px; object-fit: cover; flex-shrink: 0;
+      border: 1px solid rgba(255,255,255,0.26);
+      box-shadow: 0 4px 10px rgba(0,0,0,0.24);
+    }
+    .arrow { color: var(--g-mute); font-size: 11px; }
+    .route-names {
+      margin-left: 6px; font-size: 13px; color: var(--g-text); opacity: 0.88;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .route-row.lead .route-names { opacity: 1; font-weight: 500; }
+    .route-rate { font-size: 14px; font-weight: 500; color: var(--g-sub); font-variant-numeric: tabular-nums; flex-shrink: 0; margin-left: 12px; }
+    .route-row.lead .route-rate { color: var(--g-accent); font-weight: 650; }
+
+    /* 三列速查卡 */
+    .quick-strip {
+      margin-top: 18px; padding: 14px 18px;
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;
+    }
+    .quick-col { min-width: 0; }
+    .quick-col + .quick-col { padding-left: 14px; border-left: 1px solid var(--g-line); }
+    .q-cap { font-size: 11px; color: var(--g-mute); }
+    .q-main { font-size: 13px; font-weight: 600; color: var(--g-text); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .q-sub { font-size: 11.5px; color: var(--g-sub); margin-top: 3px; font-variant-numeric: tabular-nums; }
+    .q-sub.accent { color: var(--g-accent); font-weight: 600; }
+
+    /* 推荐海克斯 */
+    .filter-pills { display: flex; align-items: center; gap: 4px; }
+    .rf-btn {
+      border: none; background: transparent; color: var(--g-mute);
+      padding: 3px 10px; border-radius: 999px; font-size: 11.5px; cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .rf-btn:hover { color: var(--g-text); }
+    .rf-btn.active { background: var(--g-pill-bg); color: var(--g-text); font-weight: 500; }
+
+    .aug-list { display: flex; flex-direction: column; gap: 2px; }
+    .aug-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 10px; border-radius: 12px; font-size: 13px; font-variant-numeric: tabular-nums;
+      transition: background 0.15s ease;
+    }
+    .aug-row:hover { background: var(--g-hover); }
+    .aug-left { display: flex; align-items: center; gap: 10px; color: var(--g-text); }
+    .dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
+    .aug-right { display: flex; align-items: center; gap: 16px; }
+    .aug-games { font-size: 11.5px; color: var(--g-mute); }
+    .aug-delta { width: 44px; text-align: right; font-weight: 600; color: var(--g-sub); }
+    .aug-delta.strong { color: var(--g-accent); }
+    .low-label { font-size: 11px; color: var(--g-mute); padding: 10px 10px 4px; }
+
+    /* 选卡视图 */
+    .choice-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 18px;
+    }
+    .choice-title { font-size: 20px; font-weight: 650; color: var(--g-text); }
+    .choice-actions { display: flex; align-items: center; gap: 8px; }
+    .pill-btn {
+      border: 1px solid var(--g-rim); background: var(--g-pill-bg); color: var(--g-text);
+      padding: 7px 16px; border-radius: 999px; font-size: 12px; font-weight: 500;
+      cursor: pointer; transition: all 0.16s ease;
+    }
+    .pill-btn:hover { background: var(--g-hover); }
+    .pill-btn.primary {
+      background: var(--g-pill-active-bg); color: var(--g-pill-active-text);
+      border-color: transparent; font-weight: 600;
+    }
+    .offer-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .offer-grid.four { grid-template-columns: repeat(2, 1fr); }
+    .offer-card {
+      border-radius: 22px; padding: 18px; min-height: 196px;
+      display: flex; flex-direction: column; justify-content: space-between;
+      background: var(--g-surface-soft); border: 1px solid var(--g-line);
+      transition: transform 0.2s ease;
+    }
+    .offer-card.best {
+      background: linear-gradient(160deg, var(--g-accent-soft) 0%, rgba(255,255,255,0.05) 55%, rgba(255,255,255,0.02) 100%);
+      border: 1.5px solid var(--g-accent-rim);
+      box-shadow: 0 18px 40px rgba(0,0,0,0.32), 0 0 24px var(--g-accent-soft), inset 0 1px 0 rgba(255,255,255,0.40);
+      transform: translateY(-3px);
+    }
+    .offer-card.dim { opacity: 0.72; }
+    .offer-top { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--g-mute); }
+    .best-tag { padding: 2px 9px; border-radius: 999px; background: var(--g-accent-soft); color: var(--g-accent); font-weight: 650; }
+    .offer-name { font-size: 18px; font-weight: 650; color: var(--g-text); margin-top: 10px; }
+    .offer-win { font-size: 32px; font-weight: 300; color: var(--g-text); font-variant-numeric: tabular-nums; margin-top: 6px; }
+    .offer-meta {
+      padding-top: 10px; margin-top: 12px; border-top: 1px solid var(--g-line);
+      display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--g-sub);
+    }
+
+    /* 设置视图 */
+    .set-list { display: flex; flex-direction: column; }
+    .set-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 14px 4px; border-bottom: 1px solid var(--g-line);
+    }
+    .set-row:last-child { border-bottom: none; }
+    .set-title { font-size: 13.5px; font-weight: 500; color: var(--g-text); }
+    .set-desc { font-size: 11.5px; color: var(--g-sub); margin-top: 3px; }
+    .set-controls { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+    .lg-switch {
+      width: 42px; height: 24px; border-radius: 999px; position: relative; cursor: pointer;
+      border: 1px solid var(--g-rim); background: var(--g-pill-bg);
+      transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .lg-switch.on { background: var(--g-accent); border-color: transparent; }
+    .lg-switch::after {
+      content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+      border-radius: 999px; background: linear-gradient(180deg, #FFFFFF, #E5E7EB);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.28);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .lg-switch.on::after { transform: translateX(18px); }
+
+    .num-input {
+      width: 88px; background: var(--g-pill-bg); color: var(--g-text);
+      border: 1px solid var(--g-line); border-radius: 999px;
+      padding: 6px 12px; font-size: 12px; text-align: right; outline: none;
+    }
+
+    /* 未选英雄快捷列表 */
+    .quick-heroes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
+    .qh-btn {
+      border: 1px solid var(--g-line); background: var(--g-surface-soft); color: var(--g-text);
+      border-radius: 14px; padding: 10px 12px; text-align: left; font-size: 13px; font-weight: 500;
+      cursor: pointer; transition: background 0.15s ease;
+    }
+    .qh-btn:hover { background: var(--g-hover); }
+
+    /* 底栏 */
+    .footer-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 8px; font-size: 11.5px; color: var(--g-mute); font-variant-numeric: tabular-nums;
+      margin-top: auto;
+    }
+    .status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--g-accent); margin-right: 7px; vertical-align: middle; }
+    .hidden { display: none !important; }
+    .warn-text { color: var(--g-warn); font-size: 12px; margin-top: 8px; }
+
+    /* 自定义滚动条 */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--g-pill-bg); border-radius: 3px; }
+  </style>
+</head>
+<body class="theme-dark">
+  <div class="app">
+    <!-- 顶部悬浮液态玻璃胶囊栏 -->
+    <header class="topbar">
+      <div class="lg-capsule nav-dock">
+        <div class="dd-badge">DD</div>
+        <button class="nav-btn active" data-tab="0">英雄</button>
+        <button class="nav-btn" data-tab="1">选卡</button>
+        <button class="nav-btn" data-tab="2">设置</button>
+      </div>
+
+      <div class="top-right">
+        <div class="lg-capsule search-box">
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+          </svg>
+          <input id="search-input" type="text" placeholder="搜索英雄" autocomplete="off" />
+        </div>
+        <div id="search-results" class="search-results"></div>
+        <button id="theme-btn" class="lg-capsule theme-btn">夜间模式</button>
+      </div>
+    </header>
+
+    <!-- 主液态玻璃面板 -->
+    <main class="lg-panel">
+      <div class="panel-inner">
+        <!-- 英雄身份头（英雄 & 选卡页显示） -->
+        <div id="hero-head" class="hero-head">
+          <div class="hero-left">
+            <img id="hero-avatar" class="hero-avatar hidden" alt="" />
+            <div id="hero-avatar-fb" class="hero-avatar-fallback">DD</div>
+            <div>
+              <div class="hero-title-row">
+                <span id="hero-name" class="hero-name">选择英雄</span>
+                <span id="hero-grade" class="grade-pill hidden">S</span>
+              </div>
+              <div id="hero-sub" class="hero-sub">未识别到英雄，可搜索名字</div>
+            </div>
+          </div>
+          <div class="hero-right">
+            <div id="win-block" class="win-block hidden">
+              <div class="win-label">英雄胜率</div>
+              <div id="hero-win" class="win-value">53.8<span>%</span></div>
+            </div>
+            <select id="band-select" class="pill-select"></select>
+          </div>
+        </div>
+
+        <!-- 视图 0：英雄资料 -->
+        <section id="view-0">
+          <div id="hero-empty" class="hidden" style="padding: 20px 0;">
+            <div style="font-size: 13px; color: var(--g-sub);">点击热门英雄或使用顶部搜索框查看出装与海克斯推荐</div>
+            <div id="quick-heroes" class="quick-heroes"></div>
+          </div>
+
+          <div id="hero-content">
+            <div class="sec">
+              <div class="sec-head">
+                <span>核心三件</span>
+                <span id="core-metric-label" class="sec-head-right">胜率</span>
+              </div>
+              <div id="core-list" class="route-list"></div>
+            </div>
+
+            <div class="lg-inset quick-strip">
+              <div class="quick-col">
+                <div class="q-cap">召唤师</div>
+                <div id="q-spell-name" class="q-main">—</div>
+                <div id="q-spell-rate" class="q-sub accent"></div>
+              </div>
+              <div class="quick-col">
+                <div class="q-cap">加点顺序</div>
+                <div id="q-skill-name" class="q-main">—</div>
+                <div id="q-skill-rate" class="q-sub"></div>
+              </div>
+              <div class="quick-col">
+                <div class="q-cap">出门 / 鞋子</div>
+                <div id="q-gear-name" class="q-main">—</div>
+                <div id="q-gear-rate" class="q-sub"></div>
+              </div>
+            </div>
+
+            <div class="sec">
+              <div class="sec-head">
+                <span>推荐海克斯</span>
+                <div class="filter-pills">
+                  <button class="rf-btn active" data-rf="all">全部</button>
+                  <button class="rf-btn" data-rf="prismatic">棱彩</button>
+                  <button class="rf-btn" data-rf="gold">黄金</button>
+                  <button class="rf-btn" data-rf="silver">白银</button>
+                </div>
+              </div>
+              <div id="aug-list" class="aug-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 1：海克斯选择 -->
+        <section id="view-1" class="hidden" style="padding-top: 18px;">
+          <div class="choice-head">
+            <div>
+              <div id="choice-advice" class="choice-title">未在选海克斯</div>
+              <div id="choice-pk" class="hero-sub"></div>
+            </div>
+            <div class="choice-actions">
+              <button id="btn-rescan" class="pill-btn primary">重新识别</button>
+              <button id="btn-recalib" class="pill-btn">校准位置</button>
+            </div>
+          </div>
+          <div id="offer-grid" class="offer-grid"></div>
+        </section>
+
+        <!-- 视图 2：设置 -->
+        <section id="view-2" class="hidden">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding-bottom:14px;border-bottom:1px solid var(--g-line);">
+            <span style="font-size:18px;font-weight:650;color:var(--g-text);">设置</span>
+            <span id="set-ver" style="font-size:12px;color:var(--g-sub);">DD HEX</span>
+          </div>
+
+          <div class="set-list">
+            <div class="set-row">
+              <div><div class="set-title">外观主题</div><div class="set-desc">夜间模式（曜石液态）或日间模式（冰霜透明）</div></div>
+              <div class="set-controls">
+                <select id="set-theme" class="pill-select">
+                  <option value="dark">夜间模式</option>
+                  <option value="light">日间模式</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="set-row">
+              <div><div class="set-title">游戏语言</div><div class="set-desc">匹配游戏客户端文字识别模型</div></div>
+              <div class="set-controls"><select id="set-lang" class="pill-select"></select></div>
+            </div>
+
+            <div class="set-row">
+              <div><div class="set-title">显示胜率数字</div><div class="set-desc">关闭后三选一仅提示「首选」与「可刷新」</div></div>
+              <div class="set-controls"><div id="set-winrate" class="lg-switch on"></div></div>
+            </div>
+
+            <div class="set-row">
+              <div><div class="set-title">浮窗位置与三选一标签</div><div class="set-desc">调整游戏内浮窗停靠角和标签位置</div></div>
+              <div class="set-controls">
+                <select id="set-corner" class="pill-select">
+                  <option value="top-right">右上角</option>
+                  <option value="top-left">左上角</option>
+                </select>
+                <select id="set-badge" class="pill-select">
+                  <option value="top">卡片上方</option>
+                  <option value="bottom">卡片下方</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="set-row">
+              <div><div class="set-title">推荐门槛（平滑 / 首选）</div><div class="set-desc">小样本平滑强度与首选最低样本局数</div></div>
+              <div class="set-controls">
+                <input id="set-smoothing" class="num-input" type="number" min="0" max="10000" step="100" />
+                <input id="set-reliable" class="num-input" type="number" min="100" max="100000" step="100" />
+              </div>
+            </div>
+
+            <div class="set-row">
+              <div><div class="set-title">开机自动启动</div><div class="set-desc">随系统启动并收起到托盘</div></div>
+              <div class="set-controls"><div id="set-auto" class="lg-switch"></div></div>
+            </div>
+
+            <div class="set-row">
+              <div><div class="set-title">从 GitHub 更新统计</div><div class="set-desc">仅从公开数据仓库拉取并校验 SHA-256</div></div>
+              <div class="set-controls"><div id="set-data" class="lg-switch"></div></div>
+            </div>
+
+            <div class="set-row">
+              <div><div class="set-title">数据与缓存</div><div id="set-about" class="set-desc">内置快照</div></div>
+              <div class="set-controls">
+                <button id="btn-clear-shots" class="pill-btn">清理截图</button>
+                <button id="btn-check-update" class="pill-btn primary">检查更新</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- 底部极简状态行 -->
+    <footer class="footer-bar">
+      <div><span class="status-dot"></span><span id="status-left">待机中 · 等待游戏窗口</span></div>
+      <div id="status-right">16.22 版本</div>
+    </footer>
+  </div>
+
+  <script>
+    let bridge = null;
+    let state = null;
+    let rarityFilter = "all";
+
+    if (typeof QWebChannel !== "undefined" && window.qt && window.qt.webChannelTransport) {
+      new QWebChannel(window.qt.webChannelTransport, (ch) => {
+        bridge = ch.objects.ddhex;
+        if (bridge && bridge.ready) bridge.ready();
+      });
+    }
+
+    function call(name, ...args) {
+      if (bridge && typeof bridge[name] === "function") bridge[name](...args);
+    }
+
+    function rarityColor(r) {
+      if (r === "prismatic") return "var(--r-prismatic)";
+      if (r === "gold") return "var(--r-gold)";
+      return "var(--r-silver)";
+    }
+
+    function escapeHtml(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function renderAugments() {
+      const box = document.getElementById("aug-list");
+      if (!state || !state.hero_panel) { box.innerHTML = ""; return; }
+      const p = state.hero_panel;
+      const list = rarityFilter === "all"
+        ? p.augments
+        : p.augments.filter(a => a.rarity === rarityFilter);
+
+      let html = list.map(a => `
+        <div class="aug-row">
+          <div class="aug-left">
+            <span class="dot" style="background:${rarityColor(a.rarity)};box-shadow:0 0 8px ${rarityColor(a.rarity)};"></span>
+            <span>${escapeHtml(a.name)}</span>
+          </div>
+          <div class="aug-right">
+            <span class="aug-games">${escapeHtml(a.games)}</span>
+            <span class="aug-delta ${a.strong ? 'strong' : ''}">${escapeHtml(a.delta)}</span>
+          </div>
+        </div>
+      `).join("");
+
+      if (rarityFilter === "all" && p.low_augments && p.low_augments.length) {
+        html += `<div class="low-label">小样本参考 · 不足 ${escapeHtml(p.reliable_text)}</div>`;
+        html += p.low_augments.map(a => `
+          <div class="aug-row" style="opacity:0.72;">
+            <div class="aug-left">
+              <span class="dot" style="background:${rarityColor(a.rarity)};"></span>
+              <span>${escapeHtml(a.name)}</span>
+            </div>
+            <div class="aug-right">
+              <span class="aug-games">${escapeHtml(a.games)}</span>
+              <span class="aug-delta">${escapeHtml(a.delta)}</span>
+            </div>
+          </div>
+        `).join("");
+      }
+      box.innerHTML = html || `<div class="low-label">当前筛选暂无海克斯</div>`;
+    }
+
+    window.renderState = function(payload) {
+      state = typeof payload === "string" ? JSON.parse(payload) : payload;
+      document.body.className = state.theme === "light" ? "theme-light" : "theme-dark";
+      document.getElementById("theme-btn").textContent = state.theme === "light" ? "日间模式" : "夜间模式";
+
+      const tab = state.tab || 0;
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", Number(b.dataset.tab) === tab));
+      [0, 1, 2].forEach(i => document.getElementById("view-" + i).classList.toggle("hidden", i !== tab));
+      document.getElementById("hero-head").classList.toggle("hidden", tab === 2);
+
+      // 分段下拉
+      const bandSel = document.getElementById("band-select");
+      if (bandSel.options.length !== state.bands.length) {
+        bandSel.innerHTML = state.bands.map(b => `<option value="${escapeHtml(b.code)}">${escapeHtml(b.label)}</option>`).join("");
+      }
+      bandSel.value = state.band || "";
+
+      // 英雄头
+      const h = state.hero;
+      const av = document.getElementById("hero-avatar");
+      const fb = document.getElementById("hero-avatar-fb");
+      if (h && h.portrait) {
+        av.src = h.portrait; av.classList.remove("hidden"); fb.classList.add("hidden");
+      } else {
+        av.classList.add("hidden"); fb.classList.remove("hidden");
+      }
+      document.getElementById("hero-name").textContent = h ? h.name : "选择英雄";
+      document.getElementById("hero-sub").textContent = h ? h.subtitle : "未识别到英雄，可搜索名字";
+      const gr = document.getElementById("hero-grade");
+      if (h && h.grade) { gr.textContent = h.grade; gr.classList.remove("hidden"); }
+      else { gr.classList.add("hidden"); }
+      const wb = document.getElementById("win-block");
+      if (h && h.win_num) {
+        document.getElementById("hero-win").innerHTML = `${escapeHtml(h.win_num)}<span>%</span>`;
+        wb.classList.remove("hidden");
+      } else { wb.classList.add("hidden"); }
+
+      // 英雄内容
+      const p = state.hero_panel;
+      document.getElementById("hero-empty").classList.toggle("hidden", Boolean(p));
+      document.getElementById("hero-content").classList.toggle("hidden", !p);
+      if (!p && state.quick_heroes) {
+        document.getElementById("quick-heroes").innerHTML = state.quick_heroes.map(q =>
+          `<button class="qh-btn" onclick="call('selectHero','${escapeHtml(q.id)}')">${escapeHtml(q.name)}</button>`
+        ).join("");
+      }
+      if (p) {
+        document.getElementById("core-metric-label").textContent = state.settings.show_winrate ? "胜率" : "出场率";
+        document.getElementById("core-list").innerHTML = p.core.map((r, i) => `
+          <div class="route-row ${i === 0 ? 'lead' : ''}">
+            <div class="route-left">
+              ${r.items.map((it, j) => `${j > 0 && r.ordered ? '<span class="arrow">→</span>' : ''}${it.icon ? `<img class="item-icon" src="${it.icon}" title="${escapeHtml(it.name)}" />` : ''}`).join("")}
+              <span class="route-names">${escapeHtml(r.names)}</span>
+            </div>
+            <span class="route-rate">${escapeHtml(r.rate)}</span>
+          </div>
+        `).join("");
+        document.getElementById("q-spell-name").textContent = p.quick.spell_name;
+        document.getElementById("q-spell-rate").textContent = p.quick.spell_rate;
+        document.getElementById("q-skill-name").textContent = p.quick.skill_name;
+        document.getElementById("q-skill-rate").textContent = p.quick.skill_rate;
+        document.getElementById("q-gear-name").textContent = p.quick.gear_name;
+        document.getElementById("q-gear-rate").textContent = p.quick.gear_rate;
+        renderAugments();
+      }
+
+      // 选卡页
+      const of = state.offer;
+      document.getElementById("choice-advice").textContent = of.advice || "未在选海克斯";
+      document.getElementById("choice-pk").textContent = of.pentakill || "";
+      const grid = document.getElementById("offer-grid");
+      grid.classList.toggle("four", of.slots.length === 4);
+      grid.innerHTML = of.slots.map(s => `
+        <div class="offer-card ${s.best ? 'best' : 'dim'}">
+          <div class="offer-top">
+            <span class="${s.best ? 'best-tag' : ''}">${escapeHtml(s.verdict_label)}</span>
+            <span style="display:inline-flex;align-items:center;gap:5px;">
+              ${s.rarity ? `<span class="dot" style="background:${rarityColor(s.rarity)};"></span>` : ''}
+              ${escapeHtml(s.tier)}
+            </span>
+          </div>
+          <div>
+            <div class="offer-name">${escapeHtml(s.name)}</div>
+            ${s.win ? `<div class="offer-win">${escapeHtml(s.win)}</div>` : `<div style="font-size:12px;color:var(--g-sub);margin-top:8px;">${escapeHtml(s.note)}</div>`}
+          </div>
+          <div class="offer-meta">
+            <span style="color:${s.best ? 'var(--g-accent)' : 'var(--g-sub)'};font-weight:${s.best ? '600' : '400'};">${escapeHtml(s.delta || '—')}</span>
+            <span>${escapeHtml(s.games || '')}</span>
+          </div>
+        </div>
+      `).join("");
+
+      // 设置页
+      const st = state.settings;
+      document.getElementById("set-ver").textContent = `DD HEX ${state.version}`;
+      document.getElementById("set-theme").value = state.theme;
+      const langSel = document.getElementById("set-lang");
+      if (langSel.options.length !== state.langs.length) {
+        langSel.innerHTML = state.langs.map(l => `<option value="${escapeHtml(l.code)}">${escapeHtml(l.name)}</option>`).join("");
+      }
+      langSel.value = st.game_lang;
+      document.getElementById("set-winrate").classList.toggle("on", Boolean(st.show_winrate));
+      document.getElementById("set-corner").value = st.overlay_corner;
+      document.getElementById("set-badge").value = st.badge_position;
+      if (document.activeElement !== document.getElementById("set-smoothing"))
+        document.getElementById("set-smoothing").value = st.smoothing_games;
+      if (document.activeElement !== document.getElementById("set-reliable"))
+        document.getElementById("set-reliable").value = st.reliable_games;
+      document.getElementById("set-auto").classList.toggle("on", Boolean(st.autostart));
+      document.getElementById("set-data").classList.toggle("on", Boolean(st.check_data_updates));
+      document.getElementById("set-about").textContent = state.about_data || "";
+
+      // 底栏
+      document.getElementById("status-left").textContent = state.status_left || "";
+      document.getElementById("status-right").textContent = state.status_right || "";
+    };
+
+    // 事件绑定
+    document.querySelectorAll(".nav-btn").forEach(b => b.addEventListener("click", () => call("setTab", Number(b.dataset.tab))));
+    document.querySelectorAll(".rf-btn").forEach(b => b.addEventListener("click", () => {
+      rarityFilter = b.dataset.rf;
+      document.querySelectorAll(".rf-btn").forEach(x => x.classList.toggle("active", x === b));
+      renderAugments();
+    }));
+    document.getElementById("theme-btn").addEventListener("click", () => call("toggleTheme"));
+    document.getElementById("band-select").addEventListener("change", e => call("setBand", e.target.value));
+    document.getElementById("btn-rescan").addEventListener("click", () => call("rescan"));
+    document.getElementById("btn-recalib").addEventListener("click", () => call("recalibrate"));
+    document.getElementById("set-theme").addEventListener("change", e => call("setTheme", e.target.value));
+    document.getElementById("set-lang").addEventListener("change", e => call("setSetting", "game_lang", e.target.value));
+    document.getElementById("set-corner").addEventListener("change", e => call("setSetting", "overlay_corner", e.target.value));
+    document.getElementById("set-badge").addEventListener("change", e => call("setSetting", "badge_position", e.target.value));
+    document.getElementById("set-winrate").addEventListener("click", () => call("setSetting", "show_winrate", !(state && state.settings.show_winrate)));
+    document.getElementById("set-data").addEventListener("click", () => call("setSetting", "check_data_updates", !(state && state.settings.check_data_updates)));
+    document.getElementById("set-auto").addEventListener("click", () => call("toggleAutostart", !(state && state.settings.autostart)));
+    document.getElementById("set-smoothing").addEventListener("change", e => call("setSetting", "smoothing_games", Number(e.target.value)));
+    document.getElementById("set-reliable").addEventListener("change", e => call("setSetting", "reliable_games", Number(e.target.value)));
+    document.getElementById("btn-clear-shots").addEventListener("click", () => call("clearShots"));
+    document.getElementById("btn-check-update").addEventListener("click", () => call("checkUpdate"));
+
+    // 离线英雄搜索下拉
+    const searchInput = document.getElementById("search-input");
+    const searchResults = document.getElementById("search-results");
+    function updateSearch() {
+      const q = searchInput.value.trim().toLowerCase();
+      if (!q || !state || !state.heroes) { searchResults.classList.remove("open"); return; }
+      const hits = state.heroes.filter(h => h.search.includes(q)).slice(0, 8);
+      if (!hits.length) { searchResults.classList.remove("open"); return; }
+      searchResults.innerHTML = hits.map(h =>
+        `<div class="search-item" data-id="${escapeHtml(h.id)}"><span>${escapeHtml(h.name)}</span><span>${escapeHtml(h.nick)}</span></div>`
+      ).join("");
+      searchResults.classList.add("open");
+      searchResults.querySelectorAll(".search-item").forEach(el => {
+        el.addEventListener("mousedown", () => {
+          call("selectHero", el.dataset.id);
+          searchInput.value = "";
+          searchResults.classList.remove("open");
+        });
+      });
+    }
+    searchInput.addEventListener("input", updateSearch);
+    searchInput.addEventListener("keydown", e => {
+      if (e.key === "Enter" && searchInput.value.trim()) {
+        call("searchHero", searchInput.value.trim());
+        searchInput.value = "";
+        searchResults.classList.remove("open");
+      }
+    });
+    searchInput.addEventListener("blur", () => setTimeout(() => searchResults.classList.remove("open"), 150));
+  </script>
+</body>
+</html>

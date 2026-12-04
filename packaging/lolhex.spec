@@ -10,6 +10,7 @@ from binary_provenance import check_binary_sources
 
 datas = collect_data_files("rapidocr")  # OCR 模型（.onnx）与配置（.yaml）
 datas += [("../lolhex/ui/icon.png", "lolhex/ui")]
+datas += [("../lolhex/ui/web", "lolhex/ui/web")]
 datas += [("../lolhex/data/hero_aliases.json", "lolhex/data")]  # 英雄别名（来源 Hexdata）
 datas += [("../lolhex/data/bundled", "lolhex/data/bundled")]  # 内置统计数据（scripts/update_data.py）
 datas += [("../lolhex/data/hero_nicknames.json", "lolhex/data")]  # 英雄外号（网上常见叫法）
@@ -33,8 +34,9 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=["lolhex.ui.overlay", "lolhex.vision.detector", "lolhex.vision.capture", "lolhex.vision.ocr",
-                   "lolhex.ui.mainwindow", "lolhex.ui.autostart",
-                   "PySide6.QtNetwork"],
+                   "lolhex.ui.mainwindow", "lolhex.ui.autostart", "lolhex.ui.web_ui",
+                   "PySide6.QtNetwork", "PySide6.QtWebChannel",
+                   "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets"],
     excludes=["tkinter", "matplotlib", "IPython", "pytest"],
     noarchive=False,
 )
@@ -46,12 +48,16 @@ check_binary_sources(a.binaries, [sys.prefix, sys.base_prefix, os.environ["Syste
 # - PIL 的 _avif：AVIF 图片格式
 # - qdirect2d.dll：Qt 的 Direct2D 平台插件，用的是 qwindows
 # - PySide6/translations：Qt 自带界面的翻译，程序没有加载
-DROP_BINARIES = ("opencv_videoio_ffmpeg", "opengl32sw.dll", "PIL/_avif.", "platforms/qdirect2d.dll")
+DROP_BINARIES = ("opencv_videoio_ffmpeg", "PIL/_avif.", "platforms/qdirect2d.dll")
 
 
 def _keep(entry):
     name = entry[0].replace("\\", "/")
-    return not any(k in name for k in DROP_BINARIES) and not name.startswith("PySide6/translations/")
+    if any(k in name for k in DROP_BINARIES):
+        return False
+    if name.startswith("PySide6/translations/") and not name.startswith("PySide6/translations/qtwebengine_locales/"):
+        return False
+    return True
 
 
 a.binaries = [b for b in a.binaries if _keep(b)]

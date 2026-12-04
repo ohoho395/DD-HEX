@@ -18,9 +18,12 @@ from lolhex.engine import Engine
 from lolhex.ui import desktop_style, mainwindow, overlay
 
 
-def _settle(app: QApplication, rounds: int = 8) -> None:
-    for _ in range(rounds):
-        app.processEvents()
+def _settle(app: QApplication, ms: int = 350) -> None:
+    from PySide6.QtCore import QEventLoop, QTimer
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+    app.processEvents()
 
 
 def _compose_side_by_side(left: QPixmap, right: QPixmap, bg: QColor, pad: int = 24, gap: int = 20) -> QPixmap:
@@ -61,27 +64,27 @@ def main() -> None:
     win.timer.stop()
     win._update_timer.stop()
     win._notify_timer.stop()
-    win.resize(740, 940)
+    win.resize(760, 940)
     win.show()
     win.refresh()
-    _settle(app)
+    _settle(app, 1800)
 
     # 1. Hero (Night mode)
     win.tabs.setCurrentIndex(0)
     win.refresh()
-    _settle(app)
+    _settle(app, 500)
     win.grab().save(str(out_dir / "Hero-Dark.png"))
 
     # 2. Choice (Night mode)
     win.tabs.setCurrentIndex(1)
     win.refresh()
-    _settle(app)
+    _settle(app, 500)
     win.grab().save(str(out_dir / "Choice-Dark.png"))
 
     # 3. Settings (Night mode)
     win.tabs.setCurrentIndex(2)
     win.refresh()
-    _settle(app)
+    _settle(app, 500)
     win.grab().save(str(out_dir / "Settings-Dark.png"))
 
     # 4. Overlay side-by-side (Night mode: Loadout + Augments)

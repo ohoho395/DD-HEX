@@ -8,6 +8,7 @@ pywin32-ctypes==0.2.3
 packaging==26.3
 setuptools==84.0.0
 PySide6-Essentials==6.11.2
+PySide6-Addons==6.11.2
 shiboken6==6.11.2
 numpy==2.5.3
 opencv-python==5.0.0.93

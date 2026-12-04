@@ -19,7 +19,7 @@ import sys
 
 NOTICE_NAME = re.compile(r"licen[sc]e|copying|notice|copyright", re.IGNORECASE)
 TEXT_SUFFIXES = {"", ".txt", ".md", ".rst", ".apache", ".bsd", ".gpl", ".lgpl"}
-EXTRA_PACKAGES = {"pyside6-essentials": "PySide6", "shiboken6": "shiboken6", "onnxruntime": "onnxruntime",
+EXTRA_PACKAGES = {"pyside6-essentials": "PySide6", "pyside6-addons": "PySide6", "shiboken6": "shiboken6", "onnxruntime": "onnxruntime",
                   "opencv-python": "cv2", "rapidocr": "rapidocr"}
 
 

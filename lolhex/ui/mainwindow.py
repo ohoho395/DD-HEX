@@ -19,7 +19,7 @@ from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout,
                                QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QScrollArea,
-                               QPushButton, QSizePolicy, QSpinBox, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
+                               QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, DATA_HOMEPAGE, __version__, cloud, cloudsettings, i18n, logupload, patch, rank, recommend, update
 from ..config import is_portable, program_dir
@@ -27,7 +27,7 @@ from ..vision import window as win
 from ..data.public import BANDS, norm_band
 from . import autostart
 from .badgepos import POSITIONS as BADGE_POSITIONS, BadgePosPreview
-from . import desktop_style
+from . import desktop_style, web_ui
 from .hero_glass import HeroGlassView
 from .data_status import data_status_html, statistics_check_message, statistics_settings_text
 from .herosearch import hero_completer
@@ -494,7 +494,18 @@ class MainWindow(QMainWindow):
         viewport.setWidgetResizable(True)
         viewport.setFrameShape(QScrollArea.NoFrame)
         viewport.setWidget(root)
-        self.setCentralWidget(viewport)
+        self._stack = QStackedWidget()
+        self._stack.addWidget(viewport)
+        self.web_host = None
+        if web_ui.webengine_available():
+            try:
+                self.web_host = web_ui.LiquidWebHost(self)
+                self._stack.addWidget(self.web_host)
+                self._stack.setCurrentWidget(self.web_host)
+            except Exception:
+                logging.getLogger(__name__).exception("QWebEngineView 初始化失败，回退原生 Qt 界面")
+                self.web_host = None
+        self.setCentralWidget(self._stack)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -1462,6 +1473,8 @@ class MainWindow(QMainWindow):
                 self.hero_glass.render_data(None, self.engine.icons, show_win, self.engine.settings.reliable_games)
         self._render_offer(snap.get("evaluation"), show_win,
                            (snap.get("offer") or {}).get("pending_columns"))
+        if self.web_host is not None:
+            self.web_host.push_state(web_ui.build_state_payload(self, snap, d))
 
     def _hero_html(self, d, show_win) -> str:
         from .desktop_content import hero_glass_html
