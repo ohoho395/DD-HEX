@@ -27,13 +27,13 @@ def _pct(value):
 
 
 def _header(title, note="", *, t):
-    return ("<table width='100%' cellspacing='0' cellpadding='1'><tr>"
-            "<td align='left'>" + _text(title, t["ink"], size=14, bold=True) + "</td>"
-            "<td align='right'>" + _text(note, t["muted"], 11) + "</td></tr></table>")
+    return ("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+            "<td align='left' style='padding:6px 0 3px'>" + _text(title, t["muted"], size=12, bold=True) + "</td>"
+            "<td align='right' style='padding:6px 0 3px'>" + _text(note, t["subtle"], 11) + "</td></tr></table>")
 
 
 def _table(rows):
-    return "<table width='100%' cellspacing='0' cellpadding='3'>" + "".join(rows) + "</table>"
+    return "<table width='100%' cellspacing='0' cellpadding='2'>" + "".join(rows) + "</table>"
 
 
 def _row(left, middle, right=""):

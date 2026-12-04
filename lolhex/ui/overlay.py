@@ -685,23 +685,24 @@ class ControlPanel(QWidget):
     def body_style(theme: str = "dark") -> str:
         t = desktop_style.tokens(theme)
         return f"""
-        QWidget#body {{background:{t['overlay_bg']};border:1px solid {t['overlay_border']};border-radius:18px;}}
+        QWidget#body {{background:transparent;border:none;}}
+        QFrame#champHeader {{background:transparent;border:none;border-bottom:1px solid {t['rule']};}}
         QLabel {{color:{t['ink']};background:transparent;font:13px 'Microsoft YaHei UI';}}
         QLabel#headerIdentity {{color:{t['ink']};}}
         QLabel#headerMetric {{color:{t['ink']};}}
-        QPushButton {{background:transparent;color:{t['muted']};border:1px solid transparent;border-radius:12px;padding:4px 9px;}}
+        QPushButton {{background:transparent;color:{t['muted']};border:1px solid transparent;border-radius:12px;min-height:24px;padding:0px 10px;}}
         QPushButton:hover {{background:{t['nav_hover_bg']};color:{t['ink']};}}
         QPushButton:focus,QLineEdit:focus {{border-color:{t['accent']};}}
-        QPushButton#pageTab {{font-weight:500;color:{t['muted']};padding:4px 11px;border-radius:12px;border:1px solid transparent;}}
+        QPushButton#pageTab {{font-weight:500;color:{t['muted']};min-height:26px;max-height:26px;padding:0px 12px;border-radius:13px;border:none;background:transparent;}}
         QPushButton#pageTab:checked {{background:{t['overlay_tab_checked']};color:{t['overlay_tab_checked_fg']};font-weight:650;}}
-        QLabel#source {{font-size:11px;color:{t['muted']};}}
+        QLabel#source {{font-size:11px;color:{t['subtle']};}}
         QFrame#footer {{border:none;border-top:1px solid {t['rule']};}}
-        QLineEdit {{background:{t['input_bg']};color:{t['ink']};border:1px solid {t['input_border']};border-radius:12px;padding:4px 8px;}}
+        QLineEdit {{background:{t['input_bg']};color:{t['ink']};border:1px solid {t['input_border']};border-radius:13px;min-height:26px;padding:0px 10px;}}
         QScrollArea {{border:none;background:transparent;}}
-        QScrollArea#detailPanel {{background:{t['overlay_detail_bg']};border:1px solid {t['overlay_detail_border']};border-radius:14px;}}
+        QScrollArea#detailPanel {{background:transparent;border:none;}}
         QWidget#detailViewport {{background:transparent;}}
-        QScrollBar:vertical {{background:transparent;width:6px;}}
-        QScrollBar::handle:vertical {{background:{t['border']};border-radius:3px;min-height:18px;}}
+        QScrollBar:vertical {{background:transparent;width:5px;}}
+        QScrollBar::handle:vertical {{background:{t['border']};border-radius:2.5px;min-height:18px;}}
         QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {{height:0;}}
         QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {{background:transparent;}}
         """
@@ -753,22 +754,22 @@ class ControlPanel(QWidget):
         self.body_win.setAttribute(Qt.WA_ShowWithoutActivating)
         bw_lay = QVBoxLayout(self.body_win)
         bw_lay.setContentsMargins(0, 0, 0, 0)
-        self.body = QWidget()
+        self._theme = desktop_style.normalize_theme(getattr(engine.settings, "theme", "dark"))
+        self.body = desktop_style.GlassPanel(theme=self._theme, radius=22.0)
         self.body.setObjectName("body")
         self.body.setAttribute(Qt.WA_StyledBackground)
-        self._theme = desktop_style.normalize_theme(getattr(engine.settings, "theme", "dark"))
         self.body.setStyleSheet(self.body_style(self._theme))
-        self.body.setFixedWidth(368)
+        self.body.setFixedWidth(364)
         bl = QVBoxLayout(self.body)
-        bl.setContentsMargins(12, 12, 12, 8)
+        bl.setContentsMargins(16, 14, 16, 10)
         bl.setSpacing(8)
-        # 英雄：识别结果 / 候选 / 搜索手动选
-        self.header = desktop_style.GlassToolbar(theme=self._theme, radius=14.0)
+        # 英雄：识别结果 / 候选 / 搜索手动选（与桌面端一致，无多余嵌套边框）
+        self.header = QFrame()
         header = self.header
         header.setObjectName("champHeader")
         head = QHBoxLayout(header)
-        head.setContentsMargins(13, 9, 13, 9)
-        head.setSpacing(9)
+        head.setContentsMargins(2, 2, 2, 10)
+        head.setSpacing(10)
         self.portrait = QLabel()
         self.portrait.setFixedSize(38, 38)
         self.portrait.setScaledContents(True)
@@ -1276,11 +1277,14 @@ class ControlPanel(QWidget):
                 rating.append(f"胜率排名 {b['rank']}/{b.get('total') or '?'}")
             if r.get("pick") is not None:
                 rating.append(f"出场 {_pct(r['pick'])}")
-            hero_html = (f"<b style='font-size:17px;color:{t['ink']}'>{escape(h['name'])}</b>　"
-                         f"<span style='color:{t['muted']}'>{escape(h['nick'])}</span><br>"
+            grade_badge = (
+                f"&nbsp;<span style='font-size:11px;font-weight:700;color:{t['accent']}'>{escape(str(b['grade']))}</span>"
+                if b.get("grade") else ""
+            )
+            hero_html = (f"<b style='font-size:17px;color:{t['ink']}'>{escape(h['name'])}</b>{grade_badge}<br>"
                          f"<span style='font-size:11px;color:{t['muted']}'>{' · '.join(rating)}</span>")
-            metric = (f"<b style='font-size:20px;color:{t['ink']}'>{_pct(r['win'])}</b><br>"
-                      f"<span style='font-size:11px;color:{t['muted']}'>英雄胜率</span>"
+            metric = (f"<span style='font-size:21px;font-weight:300;color:{t['ink']}'>{_pct(r['win'])}</span><br>"
+                      f"<span style='font-size:10px;color:{t['subtle']}'>英雄胜率</span>"
                       if show_win and r.get("win") is not None else "")
             alias = h.get("alias") or ""
         else:
@@ -1333,8 +1337,11 @@ class ControlPanel(QWidget):
         if self._theme == resolved:
             return
         self._theme = resolved
+        if hasattr(self.body, "set_theme"):
+            self.body.set_theme(resolved)
         self.body.setStyleSheet(self.body_style(resolved))
-        self.header.set_theme(resolved)
+        if hasattr(self.header, "set_theme"):
+            self.header.set_theme(resolved)
         self._detail_key = None
         if self.expanded and self._latest_snap is not None:
             self.update_from(self._latest_snap)
