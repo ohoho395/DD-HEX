@@ -207,9 +207,9 @@ def _glass_core_column(d, icons, show_win, *, t):
             left = (imgs + "　" if imgs else "") + _text(names, size=13, color=t["ink"], bold=idx == 0)
             metric_val = _pct(b.get("win")) if show_win else _pct(b.get("pick"))
             right = _text(metric_val, size=14, color=t["accent"] if idx == 0 else t["muted"], bold=idx == 0)
-            bg = f" bgcolor='{t['card_best_hex']}'" if idx == 0 else ""
-            rows.append(f"<tr><td{bg} valign='middle' style='padding:10px 10px;border-bottom:1px solid {t['rule_hex']}'>{left}</td>"
-                        f"<td{bg} valign='middle' align='right' width='68' style='padding:10px 10px;border-bottom:1px solid {t['rule_hex']}'>{right}</td></tr>")
+            lead_mark = f"border-left:3px solid {t['accent']};" if idx == 0 else "border-left:3px solid transparent;"
+            rows.append(f"<tr><td valign='middle' style='padding:10px 10px;{lead_mark}border-bottom:1px solid {t['rule_hex']}'>{left}</td>"
+                        f"<td valign='middle' align='right' width='68' style='padding:10px 10px;border-bottom:1px solid {t['rule_hex']}'>{right}</td></tr>")
         parts.append(header + "<table width='100%' cellspacing='0' cellpadding='0' style='border-collapse:collapse'>"
                      + "".join(rows) + "</table>")
 

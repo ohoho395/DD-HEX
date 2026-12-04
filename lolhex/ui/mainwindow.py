@@ -1413,7 +1413,11 @@ class MainWindow(QMainWindow):
                 details.append(f"出场率 {_pct(r['pick'])}")
             if r.get("games"):
                 details.append(f"{r['games']:,} 场")
-            self.hero_label.setText(f"<b style='font-size:24px;color:{t['ink']}'>{name}</b>　"
+            grade_badge = (
+                f"&nbsp;&nbsp;<span style='font-size:12px;font-weight:700;color:{t['accent']}'>{escape(str(b['grade']))}</span>"
+                if b.get("grade") else ""
+            )
+            self.hero_label.setText(f"<b style='font-size:24px;color:{t['ink']}'>{name}</b>{grade_badge}　"
                                     f"<span style='color:{t['muted']}'>{nick}</span>"
                                     f"<br><span style='color:{t['muted']}'>{'　·　'.join(details)}</span>")
         else:

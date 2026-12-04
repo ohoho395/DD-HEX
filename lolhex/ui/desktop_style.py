@@ -422,13 +422,13 @@ QLabel#mutedLabel {{color:{t['muted']};}}
 
 QPushButton {{
     color:{t['ink']}; background:{t['btn_bg']}; border:1px solid {t['btn_border']};
-    border-radius:16px; padding:5px 14px;
+    border-radius:14px; min-height:28px; padding:2px 14px;
 }}
 QPushButton:hover {{background:{t['btn_hover']}; border-color:{t['border_top']};}}
 QPushButton:pressed {{background:{t['btn_pressed']};}}
 QPushButton#toolbarNav {{
     background:transparent; color:{t['muted']}; border:1px solid transparent;
-    border-radius:16px; padding:6px 16px; font-weight:500;
+    border-radius:15px; min-height:30px; max-height:30px; padding:0px 16px; font-weight:500;
 }}
 QPushButton#toolbarNav:hover {{background:{t['nav_hover_bg']}; color:{t['ink']};}}
 QPushButton#toolbarNav:checked {{
@@ -437,32 +437,32 @@ QPushButton#toolbarNav:checked {{
 }}
 QPushButton#themeToggle {{
     background:{t['btn_bg']}; color:{t['ink']}; border:1px solid {t['border']};
-    border-radius:17px; padding:6px 14px; font-size:12px; font-weight:500;
+    border-radius:16px; min-height:32px; max-height:32px; padding:0px 14px; font-size:12px; font-weight:500;
 }}
 QPushButton#themeToggle:hover {{background:{t['btn_hover']}; border-color:{t['accent']};}}
 QPushButton#iconBtn {{
     background:{t['btn_bg']}; color:{t['ink']}; border:1px solid {t['border']};
-    border-radius:17px; padding:0px; font-size:15px; font-weight:700;
+    border-radius:16px; min-height:32px; max-height:32px; padding:0px; font-size:15px; font-weight:700;
 }}
 QPushButton#iconBtn:hover {{background:{t['btn_hover']}; border-color:{t['border_top']};}}
 QPushButton#primary {{
     background:{t['nav_active_bg']}; color:{t['nav_active_fg']};
-    border:1px solid transparent; font-weight:650;
+    border:1px solid transparent; border-radius:15px; min-height:30px; padding:2px 16px; font-weight:650;
 }}
 QPushButton#primary:hover {{opacity:0.92;}}
 QPushButton:focus, QPushButton#toolbarNav:focus {{border-color:{t['accent']};}}
-QPushButton#heroChoice {{text-align:left; padding:9px 12px; font-size:14px; font-weight:600; border-radius:14px;}}
+QPushButton#heroChoice {{text-align:left; padding:8px 12px; font-size:14px; font-weight:600; border-radius:14px;}}
 QPushButton:disabled {{background:{t['sheet_alt']}; color:{t['subtle']}; border-color:{t['rule']};}}
 
 QLineEdit, QComboBox, QSpinBox, QKeySequenceEdit {{
     background:{t['input_bg']}; color:{t['ink']}; border:1px solid {t['input_border']};
-    border-radius:15px; padding:5px 12px;
+    border-radius:14px; min-height:28px; padding:2px 12px;
     selection-background-color:{t['accent']}; selection-color:{t['accent_text']};
     placeholder-text-color:{t['subtle']};
 }}
 QLineEdit#toolbarSearch {{
     background:{t['input_bg']}; border:1px solid {t['border']};
-    border-radius:18px; padding:6px 14px;
+    border-radius:16px; min-height:32px; max-height:32px; padding:0px 14px;
 }}
 QLineEdit:focus, QLineEdit#toolbarSearch:focus, QComboBox:focus, QSpinBox:focus, QKeySequenceEdit:focus {{
     border:1px solid {t['input_focus']};
