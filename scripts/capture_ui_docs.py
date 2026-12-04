@@ -61,7 +61,7 @@ def main() -> None:
     win.timer.stop()
     win._update_timer.stop()
     win._notify_timer.stop()
-    win.resize(1080, 780)
+    win.resize(840, 960)
     win.show()
     win.refresh()
     _settle(app)

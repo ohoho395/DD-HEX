@@ -28,6 +28,7 @@ from ..data.public import BANDS, norm_band
 from . import autostart
 from .badgepos import POSITIONS as BADGE_POSITIONS, BadgePosPreview
 from . import desktop_style
+from .hero_glass import HeroGlassView
 from .data_status import data_status_html, statistics_check_message, statistics_settings_text
 from .herosearch import hero_completer
 
@@ -224,7 +225,7 @@ class MainWindow(QMainWindow):
         self._themed_checkboxes: list = []
         self.setWindowTitle(f"{APP_NAME} v{__version__}")
         self.setWindowIcon(app_icon())
-        self.resize(1080, 780)
+        self.resize(860, 900)
         self.setPalette(desktop_style.palette(self._theme))
         self.setStyleSheet(desktop_style.style_sheet(self._theme))
         self.setMinimumSize(360, 260)
@@ -244,15 +245,17 @@ class MainWindow(QMainWindow):
         self.toolbar = desktop_style.GlassToolbar(theme=self._theme, radius=24.0)
         toolbar = self.toolbar
         head = QHBoxLayout(toolbar)
-        head.setContentsMargins(10, 5, 10, 5)
+        head.setContentsMargins(8, 5, 10, 5)
         head.setSpacing(4)
-        logo = QLabel()
-        logo.setPixmap(app_icon().pixmap(28, 28))
+        logo = QLabel("DD")
+        logo.setAlignment(Qt.AlignCenter)
+        logo.setFixedSize(30, 30)
+        logo.setStyleSheet(
+            "QLabel{background:rgba(255,255,255,28);border:1px solid rgba(255,255,255,58);"
+            "border-radius:15px;font-size:11px;font-weight:700;}"
+        )
         head.addWidget(logo)
-        brand = QLabel("DD HEX")
-        brand.setObjectName("toolbarBrand")
-        head.addWidget(brand)
-        head.addSpacing(8)
+        head.addSpacing(4)
         self.navigation = QButtonGroup(self)
         for page, title in enumerate(("英雄", "选卡", "设置")):
             button = QPushButton(title)
@@ -386,6 +389,7 @@ class MainWindow(QMainWindow):
         summary.addWidget(self.hero_rate)
         self._band_label = QLabel("参考分段")
         self._band_label.setObjectName("mutedLabel")
+        self._band_label.hide()
         summary.addWidget(self._band_label)
         self.band_box = QComboBox()
         self.band_box.setAccessibleName("参考分段")
@@ -403,16 +407,19 @@ class MainWindow(QMainWindow):
         self.tab_hero.setWordWrap(True)
         self.tab_hero.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.tab_hero.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.tab_hero.hide()
+        self.hero_glass = HeroGlassView(theme=self._theme)
         w1 = QWidget()
         w1.setObjectName("page")
         hero_body = QVBoxLayout(w1)
-        hero_body.setContentsMargins(18, 14, 18, 14)
+        hero_body.setContentsMargins(4, 6, 4, 6)
         self.hero_choices = QWidget()
         self.choice_grid = QGridLayout(self.hero_choices)
         self.choice_grid.setContentsMargins(0, 0, 0, 0)
         self._choices_revision = None
         hero_body.addWidget(self.hero_choices)
-        hero_body.addWidget(self.tab_hero, 1)
+        hero_body.addWidget(self.hero_glass, 1)
+        hero_body.addWidget(self.tab_hero)
         # 出装、加点很长：放进滚动区，不然标签页按最高的一页定高度，选了英雄后设置页的「检查更新」被挤出窗口
         w1_scroll = QScrollArea()
         w1_scroll.setWidget(w1)
@@ -1031,6 +1038,8 @@ class MainWindow(QMainWindow):
             self.main_glass.set_theme(resolved)
         if hasattr(self, "toolbar"):
             self.toolbar.set_theme(resolved)
+        if hasattr(self, "hero_glass"):
+            self.hero_glass.set_theme(resolved)
         for box in getattr(self, "_themed_checkboxes", ()):
             box.set_theme(resolved)
         if hasattr(self, "badge_preview"):
@@ -1403,23 +1412,23 @@ class MainWindow(QMainWindow):
             nick = escape(str(h.get("nick") or ""))
             details = []
             rate = (f"<span style='font-size:11px;color:{t['muted']}'>英雄胜率</span><br>"
-                    f"<b style='font-size:30px;color:{t['ink']}'>{_pct(r['win'])}</b>"
+                    f"<span style='font-size:32px;font-weight:300;color:{t['ink']}'>{_pct(r['win'])}</span>"
                     if show_win and r.get("win") is not None else "")
             self.hero_rate.setText(rate)
             self.hero_rate.setVisible(bool(rate) and self.tabs.currentIndex() != 2)
             if b.get("rank"):
-                details.append(f"排名 {b['rank']} / {b.get('total') or '?'}")
+                details.append(f"第 {b['rank']} / {b.get('total') or '?'} 名")
             if r.get("pick") is not None:
-                details.append(f"出场率 {_pct(r['pick'])}")
+                details.append(f"出场 {_pct(r['pick'])}")
             if r.get("games"):
-                details.append(f"{r['games']:,} 场")
+                g = r["games"]
+                details.append(f"{g / 10000:.1f} 万场" if g >= 10000 else f"{g:,} 场")
             grade_badge = (
                 f"&nbsp;&nbsp;<span style='font-size:12px;font-weight:700;color:{t['accent']}'>{escape(str(b['grade']))}</span>"
                 if b.get("grade") else ""
             )
-            self.hero_label.setText(f"<b style='font-size:24px;color:{t['ink']}'>{name}</b>{grade_badge}　"
-                                    f"<span style='color:{t['muted']}'>{nick}</span>"
-                                    f"<br><span style='color:{t['muted']}'>{'　·　'.join(details)}</span>")
+            self.hero_label.setText(f"<b style='font-size:24px;color:{t['ink']}'>{name}</b>{grade_badge}"
+                                    f"<br><span style='font-size:12px;color:{t['muted']}'>{' · '.join(details)}</span>")
         else:
             self._portrait_key = None
             self.hero_rate.clear()
@@ -1444,9 +1453,13 @@ class MainWindow(QMainWindow):
         if d and self._panel_hero != key:
             self._panel_hero = key
             self.tab_hero.setText(self._hero_html(d, show_win))
+            if hasattr(self, "hero_glass"):
+                self.hero_glass.render_data(d, self.engine.icons, show_win, self.engine.settings.reliable_games)
         elif not d:
             self._panel_hero = None
             self.tab_hero.setText(f"<span style='color:{t['muted']}'>还没有选英雄。点击头像或搜索名字查看出装与加点。</span>")
+            if hasattr(self, "hero_glass"):
+                self.hero_glass.render_data(None, self.engine.icons, show_win, self.engine.settings.reliable_games)
         self._render_offer(snap.get("evaluation"), show_win,
                            (snap.get("offer") or {}).get("pending_columns"))
 
