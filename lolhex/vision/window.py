@@ -112,11 +112,21 @@ def dpi_info(hwnd: int = 0) -> str:
 
 # 贴在客户端/游戏上的自己的悬浮小窗：点它时前台变成它，但画面上客户端还在，按客户端仍在前台算
 _companions: set[int] = set()
+_fg_lock = threading.Lock()
+_ctypes_lock = threading.Lock()
+_bound_dlls: set[tuple[str, int]] = set()
 
 
 def add_companion(hwnd: int) -> None:
     if hwnd:
-        _companions.add(int(hwnd))
+        with _fg_lock:
+            _companions.add(int(hwnd))
+
+
+def remove_companion(hwnd: int) -> None:
+    if hwnd:
+        with _fg_lock:
+            _companions.discard(int(hwnd))
 
 
 class _PowerThrottling(ctypes.Structure):
@@ -140,16 +150,24 @@ def set_vision_thread(priority: str = "below_normal", eco: bool = False, no_thro
         return False
     try:
         k = ctypes.windll.kernel32
-        k.GetCurrentThread.restype = wintypes.HANDLE
-        k.SetThreadPriority.argtypes = (wintypes.HANDLE, ctypes.c_int)
-        k.SetThreadPriority.restype = wintypes.BOOL
+        with _ctypes_lock:
+            key = ("vision_prio", id(k))
+            if key not in _bound_dlls:
+                k.GetCurrentThread.restype = wintypes.HANDLE
+                k.SetThreadPriority.argtypes = (wintypes.HANDLE, ctypes.c_int)
+                k.SetThreadPriority.restype = wintypes.BOOL
+                _bound_dlls.add(key)
         k.SetThreadPriority(k.GetCurrentThread(), THREAD_PRIORITIES.get(priority, -1))
     except (OSError, AttributeError):
         pass  # 设不了就按原样跑；实际是多少用 vision_thread_priority 读回
     try:
         k = ctypes.windll.kernel32
-        k.SetThreadInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
-        k.SetThreadInformation.restype = wintypes.BOOL
+        with _ctypes_lock:
+            key = ("vision_info", id(k))
+            if key not in _bound_dlls:
+                k.SetThreadInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+                k.SetThreadInformation.restype = wintypes.BOOL
+                _bound_dlls.add(key)
         # THREAD_POWER_THROTTLING_CURRENT_VERSION；ControlMask/StateMask 都是 EXECUTION_SPEED = 打开，
         # ControlMask 是、StateMask 0 = 明确不降频，都是 0 = 交还系统
         state = _PowerThrottling(1, 1, 1) if eco else _PowerThrottling(1, 1, 0) if no_throttle else _PowerThrottling(1, 0, 0)
@@ -167,9 +185,13 @@ def vision_thread_priority() -> str | None:
         return None
     try:
         k = ctypes.windll.kernel32
-        k.GetCurrentThread.restype = wintypes.HANDLE
-        k.GetThreadPriority.argtypes = (wintypes.HANDLE,)
-        k.GetThreadPriority.restype = ctypes.c_int
+        with _ctypes_lock:
+            key = ("get_prio", id(k))
+            if key not in _bound_dlls:
+                k.GetCurrentThread.restype = wintypes.HANDLE
+                k.GetThreadPriority.argtypes = (wintypes.HANDLE,)
+                k.GetThreadPriority.restype = ctypes.c_int
+                _bound_dlls.add(key)
         v = k.GetThreadPriority(k.GetCurrentThread())
     except (OSError, AttributeError):
         return None
@@ -186,8 +208,12 @@ _fg_hook = None
 
 def _on_foreground(hwnd) -> None:
     global _last_other
-    if hwnd and int(hwnd) not in _companions:
-        _last_other = int(hwnd)
+    if not hwnd:
+        return
+    h = int(hwnd)
+    with _fg_lock:
+        if h not in _companions:
+            _last_other = h
 
 
 def watch_foreground() -> None:
@@ -215,14 +241,17 @@ def is_foreground(hwnd: int) -> bool:
     if not IS_WINDOWS or not hwnd:
         return False
     fg = ctypes.windll.user32.GetForegroundWindow()
-    if fg not in _companions:
+    with _fg_lock:
+        is_comp = fg in _companions
+        last_other = _last_other
+    if not is_comp:
         _on_foreground(fg)
         return fg == hwnd
     if ctypes.windll.user32.IsIconic(hwnd):
         return False
     from .. import cloud
     # 不知道点浮窗之前是哪个窗口时先不画（宁可少画一会儿，不画到别的程序上）
-    return _last_other == hwnd or not cloud.feature("companion_last_fg")
+    return last_other == hwnd or not cloud.feature("companion_last_fg")
 
 
 # 本程序浮窗、标注当前画了东西的区域（屏幕物理像素）。识别截图后把这些地方涂掉，免得认到自己画的字。

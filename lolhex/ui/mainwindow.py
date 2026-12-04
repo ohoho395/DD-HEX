@@ -1041,14 +1041,15 @@ class MainWindow(QMainWindow):
     def _settings_edited(self, *_):
         """设置页任意一项改了：马上生效并写进设置文件（没有「保存」按钮）。"""
         s = self.engine.settings
-        before = {k: getattr(s, k) for k in cloudsettings.SPEC}
-        s.check_data_updates = self.set_data.isChecked()
-        recommendation_changed = (s.smoothing_games, s.reliable_games) != (self.set_smoothing.value(), self.set_reliable.value())
-        s.show_winrate = self.set_winrate.isChecked()
-        s.smoothing_games = self.set_smoothing.value()
-        s.reliable_games = self.set_reliable.value()
-        usage_changed = s.send_usage != self.set_usage.isChecked()
-        s.send_usage = False
+        with s._lock:
+            before = {k: getattr(s, k) for k in cloudsettings.SPEC}
+            s.check_data_updates = self.set_data.isChecked()
+            recommendation_changed = (s.smoothing_games, s.reliable_games) != (self.set_smoothing.value(), self.set_reliable.value())
+            s.show_winrate = self.set_winrate.isChecked()
+            s.smoothing_games = self.set_smoothing.value()
+            s.reliable_games = self.set_reliable.value()
+            usage_changed = s.send_usage != self.set_usage.isChecked()
+            s.send_usage = False
         cloud.set_install_id(s.install_id if s.send_usage else None)
         try:
             logupload.apply_verbose(s, cloud.get())  # 关了「帮助改善软件」，远程详细日志马上停
@@ -1059,7 +1060,7 @@ class MainWindow(QMainWindow):
         if s.check_data_updates != before.get("check_data_updates"):
             self.engine.cloud_changed()
         if recommendation_changed:
-            self.engine._reevaluate()
+            self.engine.reevaluate()
         s.overlay_corner = "top-right" if self.set_corner.currentIndex() == 0 else "top-left"
         s.badge_position = self.set_badge.currentData() or "top"
         lang = self.set_lang.currentData() or "zh_CN"
@@ -1116,7 +1117,7 @@ class MainWindow(QMainWindow):
         if manual:
             self.btn_check.setEnabled(False)
             self.btn_check.setText("检查中…")
-            self._worker.data_done.connect(lambda m: setattr(self, "_data_msg", m))
+            self._worker.data_done.connect(self._on_data_synced)
             self._worker.uptodate.connect(lambda: QMessageBox.information(
                 self, "检查更新", (f"软件已是最新版本（{__version__}）。" if update.enabled()
                                     else "未配置独立软件更新源，未检查软件版本。") + self._data_line()))
@@ -1126,13 +1127,17 @@ class MainWindow(QMainWindow):
         self._retire_when_done("_worker", self._worker)
         self._worker.start()
 
+    def _on_data_synced(self, msg: str) -> None:
+        self._data_msg = msg
+        note_id = (getattr(self.engine.store, "data_note", None) or {}).get("id")
+        if note_id:
+            self._shown_note = note_id
+
     def _sync_data_now(self) -> str:
         """仅在用户开启统计更新时检查，并返回实际处理状态。"""
         st = self.engine.store
         opted_in = self.engine.settings.check_data_updates
         changed = st.sync_data(force=True, manual=True) if opted_in else False
-        if changed:
-            self._shown_note = (getattr(st, "data_note", None) or {}).get("id")
         ds = st.dataset
         status = {"data_check_state": (getattr(st, "sync_state", "updated" if changed else "never_checked")
                                         if opted_in else "disabled"),

@@ -101,7 +101,7 @@ def rank_grade(rank, total) -> str | None:
     if not rank or not total:
         return None
     q = rank / total
-    return next(g for lim, g in GRADES if q <= lim)
+    return next((g for lim, g in GRADES if q <= lim), "D")
 
 
 def _unread(offer: dict, i: int) -> str:
@@ -134,8 +134,10 @@ class Engine:
         self._stop = threading.Event()
         self._data_wake = threading.Event()  # 对局结束时叫醒数据线程：对局中推迟的数据更新马上补上
         if hasattr(self.store, "hold"):
-            self.store.hold = lambda: (self.state["phase"] == "ingame"
-                                       or bool(self.state.get("champ_select")))
+            def _should_hold() -> bool:
+                with self._lock:
+                    return self.state["phase"] == "ingame" or bool(self.state.get("champ_select"))
+            self.store.hold = _should_hold
         self._rescan = threading.Event()
         self._detector = None  # 延迟创建，避免没进游戏就加载 OCR 模型
         self._icon_bank = None  # 英雄头像库，头像下载好后创建
@@ -167,6 +169,7 @@ class Engine:
     def stop(self) -> None:
         self._stop.set()
         self._data_wake.set()
+        self._rescan.set()
 
     def cloud_changed(self) -> None:
         """收到云控后让后台重算资料到期时间，不能继续等待旧的长间隔。"""
@@ -186,6 +189,14 @@ class Engine:
     def _set(self, **kw) -> None:
         with self._lock:
             self.state.update(kw)
+
+    def _set_vision(self, **kw) -> None:
+        with self._lock:
+            self.state["vision"].update(kw)
+
+    def reevaluate(self) -> None:
+        """供界面在推荐参数变更后触发重算。"""
+        self._reevaluate()
 
     # ---------- 玩家操作 ----------
 
@@ -227,7 +238,11 @@ class Engine:
         with self._lock:
             self._scan_epoch = getattr(self, "_scan_epoch", 0) + 1
         if self._detector:
-            self._detector._last_fp = None
+            invalidate = getattr(self._detector, "invalidate_cache", None)
+            if invalidate:
+                invalidate()
+            else:
+                self._detector._last_fp = None
         self._rescan.set()
 
     def set_game_lang(self, lang: str) -> None:
@@ -245,7 +260,7 @@ class Engine:
             self._scan_epoch = getattr(self, "_scan_epoch", 0) + 1
         if self._detector:
             self._detector.reset_calibration()
-        self.state["vision"]["calibrated"] = False
+        self._set_vision(calibrated=False)
         self._rescan.set()
 
     def hero_panel(self, hero_key) -> dict | None:
@@ -717,7 +732,9 @@ class Engine:
         next_full = 0.0  # 兜底、半截名字整块扫描最早什么时候能再扫（按上次整块耗时拉开）
         while not self._stop.is_set():
             self._sync_vision_thread()
-            if self.state["phase"] != "ingame":
+            with self._lock:
+                in_game = self.state["phase"] == "ingame"
+            if not in_game:
                 proven = None
                 verify_layout = False
                 garbled_n = 0
@@ -732,14 +749,14 @@ class Engine:
                     self._log_vision_cost(self._detector)
                 self._log_full_scans()
                 capture.release()  # 不在局内就关掉截屏实例：它占着上次截图大小的位图（4K 约 33MB），挂托盘时不该一直留着
-                self.state["vision"]["status"] = "idle"
+                self._set_vision(status="idle")
                 self._rescan.wait(1.0)
                 self._rescan.clear()
                 continue
             hwnd = win.find_game_window()
             rect = win.client_rect(hwnd)
             if not rect or not win.is_foreground(hwnd):
-                self.state["vision"]["status"] = "paused"
+                self._set_vision(status="paused")
                 self._stop.wait(0.5)
                 continue
             if self._detector is None:
@@ -808,7 +825,7 @@ class Engine:
                     ran = True
             except Exception:
                 log.exception("识别异常")
-            self.state["vision"].update(status="scanning", calibrated=det.confirmed_for(rect.width, rect.height))
+            self._set_vision(status="scanning", calibrated=det.confirmed_for(rect.width, rect.height))
             if ran and getattr(self, "_scan_discarded", False):
                 # 不把“旧画面被丢弃”累计成三次读空，也不再用旧客户区触发整块兜底。
                 visible, misses, proven, verify_layout = False, 0, None, False
@@ -816,7 +833,7 @@ class Engine:
                 self._stop.wait(0.1)
                 continue
             if ran:
-                self.state["vision"]["last_scan"] = time.time()
+                self._set_vision(last_scan=time.time())
                 try:  # 评估出错（数据有怪值等）只记日志，识别线程照常跑，不能整局停掉
                     if offer is not None:
                         misses = 0
@@ -887,7 +904,7 @@ class Engine:
             captured = time.perf_counter()
             blank = check_blank and capture.is_blank(frame)
             if check_blank:
-                self.state["vision"]["blank"] = blank
+                self._set_vision(blank=blank)
             if blank:
                 outcome = "blank"
             else:

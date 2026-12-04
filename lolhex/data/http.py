@@ -58,12 +58,17 @@ def get_json(url: str, **kw):
     return json.loads(r.content.decode("utf-8-sig"))
 
 
-def fetch(url: str, *, timeout: float = 30, headers: dict | None = None, on_bytes=None) -> bytes:
+def fetch(url: str, *, timeout: float = 30, headers: dict | None = None, on_bytes=None,
+          max_bytes: int | None = None) -> bytes:
     """边下边报进度的下载（更新文件、统计数据用）：每收到一块就调 on_bytes(这一块的字节数)。"""
     with requests.get(url, headers=headers, timeout=timeout, stream=True) as r:
         r.raise_for_status()
         chunks = []
+        total = 0
         for chunk in r.iter_content(64 * 1024):
+            total += len(chunk)
+            if max_bytes is not None and total > max_bytes:
+                raise ValueError(f"响应体超过大小限制（>{max_bytes} 字节）")
             chunks.append(chunk)
             if on_bytes:
                 on_bytes(len(chunk))
