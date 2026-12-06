@@ -4,7 +4,7 @@
 import pytest
 import requests
 
-from lolhex import cloud
+from lolhex import cloud, distribution
 from lolhex.data.icons import IconCache
 from lolhex.data.public import PublicStore
 
@@ -34,5 +34,5 @@ def test_managed_store_never_contacts_tencent(tmp_path, outbound):
     icons.local("item", "3031", "https://game.gtimg.cn/images/lol/act/img/item/3031.png")
     assert outbound, "应该至少检查过一次自有服务器"
     assert not [u for u in outbound if any(d in u for d in ("qq.com", "gtimg.c"))], outbound
-    assert all(u.startswith(("https://independent.example/", "https://raw.githubusercontent.com/czgreat/aramhex-data/")) for u in outbound), outbound
+    assert all(u.startswith(("https://independent.example/", f"{distribution.DATA_RAW_URL}/")) for u in outbound), outbound
 
