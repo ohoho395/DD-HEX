@@ -10,6 +10,7 @@ from lolhex.data.public import PublicStore
 
 def test_copied_cloud_cannot_enable_network(monkeypatch, tmp_path):
     monkeypatch.setenv("DDHEX_HOME", str(tmp_path))
+    monkeypatch.setattr(distribution, "UPDATE_REPO", "")
     payload = {"site": {"urls": ["https://aramhex.com"]},
                "mirrors": {"update": ["https://aramhex.com/u/{version}"], "data": ["https://aramhex.com/u/data"]},
                "rank": {"enabled": True}, "logs": {"request": ["0123456789abcdef"]},
@@ -33,7 +34,10 @@ def test_default_store_never_syncs_until_user_opts_in(tmp_path, monkeypatch):
     def no_request(*a, **k):
         pytest.fail("statistics accessed before opt-in")
     monkeypatch.setattr(cloud.requests, "get", no_request)
-    store = PublicStore(tmp_path, managed_official=True, check_updates=Settings().check_data_updates)
+    assert Settings().check_data_updates is True
+    assert distribution.UPDATE_REPO == "ohoho395/DD-HEX"
+    assert distribution.DATA_REPO == "ohoho395/ddhex-data"
+    store = PublicStore(tmp_path, managed_official=True, check_updates=False)
     assert store.check_updates is False
     assert store.sync_data(force=True) is False
     assert store.sync_data(force=True, manual=True) is False

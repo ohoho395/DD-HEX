@@ -11,9 +11,10 @@ from urllib.parse import unquote, urlsplit
 
 APP_NAME = "DD HEX 海克斯助手"
 APP_ID = "DDHEX.Desktop"
-UPDATE_REPO = ""
+UPDATE_REPO = "ohoho395/DD-HEX"
 UPSTREAM_REPO = "czgreat/aramhex"
-DATA_REPO = "czgreat/aramhex-data"
+UPSTREAM_DATA_REPO = "czgreat/aramhex-data"
+DATA_REPO = "ohoho395/ddhex-data"
 DATA_RAW_URL = f"https://raw.githubusercontent.com/{DATA_REPO}/main"
 
 
@@ -23,7 +24,7 @@ def update_repo() -> str:
         return ""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value):
         raise ValueError("UPDATE_REPO 必须是自己维护的 owner/repository")
-    if value.casefold() in (UPSTREAM_REPO.casefold(), DATA_REPO.casefold()):
+    if value.casefold() in (UPSTREAM_REPO.casefold(), UPSTREAM_DATA_REPO.casefold(), DATA_REPO.casefold()):
         raise ValueError("独立版本不能使用原作者的程序或数据仓库作为程序更新源")
     return value
 

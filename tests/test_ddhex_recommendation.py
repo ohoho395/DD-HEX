@@ -20,7 +20,7 @@ def test_invalid_preferences_fall_back_and_clamp(tmp_path):
     s = Settings.load(path)
     assert s.show_winrate is True
     assert s.smoothing_games == 0 and s.reliable_games == 100000
-    assert s.check_data_updates is False
+    assert s.check_data_updates is True
     path.write_text(json.dumps({'smoothing_games': float('nan'), 'reliable_games': True}))
     s = Settings.load(path)
     assert s.smoothing_games == 300 and s.reliable_games == 1000

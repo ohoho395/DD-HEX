@@ -623,7 +623,7 @@ class MainWindow(QMainWindow):
         self.set_auto.setChecked(autostart.is_enabled())
         self.set_data = desktop_style.CheckBox("从公开 GitHub 更新统计（仅限非商业使用）", theme=self._theme)
         self.set_data.setChecked(s.check_data_updates)
-        self.set_data.setToolTip("默认离线使用内置快照。勾选后访问 czgreat/aramhex-data，按 SHA-256 校验；不会连接原作者网站或发送匿名编号。")
+        self.set_data.setToolTip("开启后从 ohoho395/ddhex-data（定时同步自 czgreat/aramhex-data，CC BY-NC 4.0）获取统计并按 SHA-256 校验；不会连接原作者网站或发送匿名编号。")
         self.set_usage = desktop_style.CheckBox("帮助改善软件（匿名）", theme=self._theme)
         self.set_usage.setChecked(False)
         self.set_usage.setEnabled(False)

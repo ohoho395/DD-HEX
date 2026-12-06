@@ -80,7 +80,7 @@ class Settings:
     # 腾讯官方资料（英雄、海克斯字典、出装、加点）的刷新间隔（小时）。
     refresh_hours: float = 6.0
     # 启动时检查数据仓库有没有新的统计数据，有就下载（按 SHA-256 校验）。
-    check_data_updates: bool = False
+    check_data_updates: bool = True
     # 已校准时，检查三张卡标题区域的间隔（毫秒）。
     scan_interval_ms: int = 300
     # 已校准、没在选海克斯时（三选一关掉 5 秒后）的检查间隔（毫秒）；认出来再按上面那个快扫。
@@ -239,7 +239,7 @@ class Settings:
         privacy_migrated = bool(s.install_id) or s.send_usage is not False
         s.install_id, s.send_usage = "", False
         s.show_winrate = s.show_winrate if type(s.show_winrate) is bool else True
-        s.check_data_updates = s.check_data_updates if type(s.check_data_updates) is bool else False
+        s.check_data_updates = s.check_data_updates if type(s.check_data_updates) is bool else True
         for key, default in (("overlay", True), ("group_confirm", True), ("calib_restore", True),
                              ("scan_when_mode_unknown", True), ("vision_eco", False), ("vision_no_throttle", False)):
             if type(getattr(s, key)) is not bool:

@@ -13,7 +13,7 @@ from PySide6.QtCore import QObject, QUrl, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from .. import __version__, i18n, recommend
+from .. import __version__, i18n, recommend, update
 from ..data.public import BANDS
 from ..data.tencent import RARITY_CN
 from ..panel import split_augment_samples
@@ -263,7 +263,9 @@ def build_state_payload(win, snap: dict, d: dict | None) -> dict:
             "check_data_updates": s.check_data_updates,
             "autostart": autostart.is_enabled(),
         },
-        "about_data": statistics_settings_text(dd, enabled=s.check_data_updates, update_source="").replace("\n", " · "),
+        "about_data": statistics_settings_text(
+            dd, enabled=s.check_data_updates, update_source=update.download_page()
+        ).replace("\n", " · "),
         "status_left": phase_cn.get(snap.get("phase"), "待机中") + (
             " · 识别" + {"idle": "待机", "paused": "暂停", "scanning": "扫描中"}.get(v.get("status"), "")
             if snap.get("phase") else ""
