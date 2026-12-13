@@ -16,6 +16,11 @@ UPSTREAM_REPO = "czgreat/aramhex"
 UPSTREAM_DATA_REPO = "czgreat/aramhex-data"
 DATA_REPO = "ohoho395/ddhex-data"
 DATA_RAW_URL = f"https://raw.githubusercontent.com/{DATA_REPO}/main"
+DATA_CDN_URLS = tuple(
+    f"https://{host}.jsdelivr.net/gh/{DATA_REPO}@main"
+    for host in ("fastly", "gcore", "cdn")
+)
+DATA_URLS = (DATA_RAW_URL, *DATA_CDN_URLS)
 
 
 def update_repo() -> str:

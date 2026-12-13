@@ -1,14 +1,15 @@
 """Real Qt controls exercise persisted preferences and rendered recommendations."""
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
-from lolhex import recommend
 from lolhex.config import Settings
 from lolhex.engine import Engine
-from lolhex.ui import mainwindow, overlay
+from lolhex.ui import mainwindow, overlay, web_ui
 
 
 @pytest.fixture
@@ -173,7 +174,6 @@ def test_theme_toggle_switches_between_night_and_day_modes_and_persists(window):
 
 
 def test_web_ui_state_payload_contains_hero_offer_and_settings(window):
-    from lolhex.ui import web_ui
     w, engine, _ = window
     snap = engine.snapshot()
     d = engine.hero_panel(snap["hero_id"])
@@ -183,3 +183,143 @@ def test_web_ui_state_payload_contains_hero_offer_and_settings(window):
     assert payload["hero_panel"]["core"]
     assert payload["offer"]["slots"]
     assert payload["settings"]["smoothing_games"] == engine.settings.smoothing_games
+
+
+def test_web_pending_offer_hides_old_card_by_column_and_suspends_best(window):
+    w, engine, _ = window
+    snap = engine.snapshot()
+    rows = snap["evaluation"]["slots"]
+    # 列号与列表顺序不同，且刷新的是第四列。
+    old = dict(rows[0], index=3, name="过期卡片", score=123.4)
+    snap["evaluation"] = {"slots": [old, *rows], "advice": "选过期卡片"}
+    snap["offer"] = {"pending_columns": (False, False, False, True)}
+    offer = web_ui.build_state_payload(w, snap, None)["offer"]
+    pending, other = offer["slots"][:2]
+    assert pending["pending"] and pending["name"] == "识别中…"
+    assert not any(pending[k] for k in ("best", "verdict_label", "tier", "rarity", "win", "delta", "games", "note"))
+    assert "过期卡片" not in str(offer) and "首选" not in str(offer)
+    assert not other["best"] and other["name"] == rows[0]["name"] and other["win"]
+    assert not offer["pentakill"] and "等待" in offer["advice"]
+    snap["offer"]["pending_columns"] = (False,) * 4
+    restored = web_ui.build_state_payload(w, snap, None)["offer"]["slots"][0]
+    assert restored["best"] and not restored["pending"] and restored["delta"]
+
+
+def test_web_update_state_and_button_use_native_worker(webengine, window, monkeypatch):
+    w, engine, _ = window
+    bridge = w.web_host.bridge
+    w.web_host.view.loadFinished.emit(True)
+
+    def state():
+        return web_ui.build_state_payload(w, engine.snapshot(), None)["update"]
+
+    assert not state()["available"] and not state()["can_start"]
+    monkeypatch.setattr(mainwindow.patch, "install_root", lambda: engine.home)
+    monkeypatch.setattr(w, "_busy", lambda: False)
+    started = []
+    monkeypatch.setattr(mainwindow.UpdateWorker, "start", lambda worker: started.append(worker))
+    w._update_found({"version": "9.8.7", "notes": "修复 <识别> & 显示"})
+    assert state()["available"] and state()["can_start"]
+    assert state()["version"] == "9.8.7" and state()["notes"] == "修复 <识别> & 显示"
+    w._worker = SimpleNamespace(isRunning=lambda: True)
+    assert not state()["can_start"]
+    bridge.startUpdate()
+    assert not started
+    w._worker = None
+    bridge.startUpdate()
+    worker, = started
+    assert worker.mode == "download" and not state()["can_start"]
+    worker.phase.emit("下载文件…")
+    assert "下载文件" in state()["stage"] and state()["progress"] is None
+    worker.progress.emit(3, 8)
+    w.refresh()
+    assert not w.update_progress.isVisible()  # 进度条位于被隐藏的原生页面
+    assert '"progress": 37' in w.web_host.view.script
+    assert state()["progress"] == 37 and "下载文件" in state()["stage"]
+    bridge.startUpdate()
+    assert len(started) == 1
+    worker.finished.emit()
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: None)
+    w._offer_manual("网络异常")
+    assert state()["can_start"] and state()["progress"] is None and not state()["stage"]
+
+
+def test_web_hotkey_uses_native_validation_and_preserves_last_good_binding(window, monkeypatch):
+    w, engine, _ = window
+    bridge = web_ui.WebBridge(w)
+
+    def settings():
+        return web_ui.build_state_payload(w, engine.snapshot(), None)["settings"]
+
+    bridge.setHotkey("Ctrl+Shift+F8")
+    assert settings()["overlay_hotkey"] == Settings.load().overlay_hotkey == "Ctrl+Shift+F8"
+    assert w.set_hotkey.keySequence().toString() == "Ctrl+Shift+F8"
+    bridge.setHotkey("F8")
+    assert "Ctrl 或 Alt" in settings()["hotkey_status"]
+    bridge.setHotkey("Ctrl+Unidentified")
+    assert settings()["overlay_hotkey"] == "Ctrl+Shift+F8"
+    service = w.overlay.hotkey
+    monkeypatch.setattr(service, "validate", lambda key: "快捷键已被占用" if key else "")
+    bridge.setHotkey("Alt+H")
+    assert settings()["hotkey_error"] and settings()["hotkey_status"] == "快捷键已被占用"
+    assert settings()["overlay_hotkey"] == Settings.load().overlay_hotkey == "Ctrl+Shift+F8"
+    bridge.clearHotkey()
+    assert settings()["overlay_hotkey"] == Settings.load().overlay_hotkey == ""
+    assert w.set_hotkey.keySequence().isEmpty() and "禁用" in settings()["hotkey_status"]
+    assert not settings()["hotkey_error"]
+
+
+@pytest.fixture
+def webengine(monkeypatch):
+    """只替换 Chromium，让真实 Qt 信号、主窗口堆栈与桥接照常工作。"""
+    class View(QWidget):
+        loadFinished = Signal(bool)
+        renderProcessTerminated = Signal(object, int)
+
+        def page(self):
+            return self
+
+        def setUrl(self, url):
+            self.url = url
+
+        def setBackgroundColor(self, color):
+            pass
+
+        def setWebChannel(self, channel):
+            pass
+
+        def runJavaScript(self, source):
+            self.script = source
+
+    channel = SimpleNamespace(registerObject=lambda name, bridge: None)
+    monkeypatch.setitem(sys.modules, "PySide6.QtWebChannel", SimpleNamespace(QWebChannel=lambda page: channel))
+    monkeypatch.setitem(sys.modules, "PySide6.QtWebEngineWidgets", SimpleNamespace(QWebEngineView=View))
+    monkeypatch.setattr(web_ui, "webengine_available", lambda: True)
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_web_failure_returns_to_functional_native_page(webengine, window, crash, caplog):
+    w, _, _ = window
+    host = w.web_host
+    assert w.centralWidget().currentWidget() is host
+    assert host.view.url.toLocalFile().endswith("index.html")
+    host.bridge.setTab(2)
+    if crash:
+        host.view.loadFinished.emit(True)
+        assert "renderState" in host.view.script
+        host.view.renderProcessTerminated.emit("CrashedTerminationStatus", 9)
+    else:
+        host.view.loadFinished.emit(False)
+    assert w.web_host is None and host.isHidden()
+    assert w.tabs.currentIndex() == 2 and w.btn_check.isVisible()
+    assert "原生" in w.statusBar().currentMessage() and "原生" in caplog.text
+    assert ("渲染" if crash else "加载") in caplog.text
+    if crash:
+        assert "CrashedTerminationStatus" in caplog.text
+        assert "CrashedTerminationStatus" not in w.statusBar().currentMessage()
+    for theme in ("dark", "light"):
+        w.apply_theme(theme, save=False)
+        assert w.statusBar().palette().windowText().color().name() == mainwindow.desktop_style.tokens(theme)["ink"].lower()
+    w.navigation.button(1).click()
+    w.refresh()
+    assert w.tabs.currentIndex() == 1 and w.offer_cards[0].isVisible()

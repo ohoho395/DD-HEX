@@ -8,6 +8,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from conftest import make_dataset
+from lolhex import distribution
 from lolhex.data import public
 from lolhex.data.public import Dataset, DatasetError, PublicStore, check_manifest
 
@@ -149,7 +150,7 @@ def test_default_data_sources_are_owned_endpoints_only(monkeypatch, tmp_path):
     monkeypatch.setattr(public.cloud, "mirrors", lambda kind: ["http://data.example/mirror"])
     monkeypatch.setattr(public.cloud, "sites", lambda: ["http://data.example/site"])
     s = PublicStore(tmp_path / "data", check_updates=False)
-    assert all("github.com" not in url and "jsdelivr.net" not in url for url in s.base_urls)
+    assert s.base_urls == list(distribution.DATA_URLS)
     assert not s.tag_hosts
 
 
@@ -294,7 +295,7 @@ def test_sync_waits_until_game_ends(tmp_path, server):
     _publish(root, "2026-10-20T00:00:00+08:00", patch="16.21")
     in_game = [True]
     s.hold = lambda: in_game[0]
-    assert s.sync_data() is False and s.dataset.origin == "bundled" and s._last_sync == 0
+    assert s.sync_data() is False and s.dataset.origin == "bundled" and s._last_sync is None
     in_game[0] = False
     assert s.sync_data() is True and s.dataset.patch == "16.21"
     assert s.data_note and s.data_note["text"].startswith("数据已更新：16.21 版本，截至 10-20")
@@ -308,7 +309,7 @@ def test_manual_sync_also_waits_during_game(tmp_path, server):
     _publish(root, "2026-10-20T00:00:00+08:00", patch="16.21")
     s.hold = lambda: True
     assert not s.sync_data(force=True, manual=True)
-    assert s.dataset.origin == "bundled" and s._last_sync == 0
+    assert s.dataset.origin == "bundled" and s._last_sync is None
 
 
 def test_download_entering_game_stages_without_replacing_active_files(tmp_path, server, monkeypatch):

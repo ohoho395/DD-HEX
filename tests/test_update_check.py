@@ -1,6 +1,7 @@
 """助手常驻托盘时也要能查到更新：再次打开、定时都会查，正在查或下载时不重复；
-设置页「检查更新」按钮把结果都弹窗告诉用户。"""
+设置页「检查更新」按钮独立报告软件版本和统计同步结果。"""
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -63,9 +64,12 @@ def qt_application():
 
 def _win():
     shown = []
+    data_messages = []
     win = SimpleNamespace(
-        engine=SimpleNamespace(settings=SimpleNamespace(install_id="abc")),
-        _worker=None, _update_info=None, btn_check=FakeButton(), btn_update=FakeButton(),
+        engine=SimpleNamespace(settings=SimpleNamespace(install_id="abc"), store=SimpleNamespace()),
+        _worker=None, _data_worker=None, _update_info=None, btn_check=FakeButton(), btn_update=FakeButton(),
+        data_messages=data_messages, isVisible=lambda: True, isMinimized=lambda: False,
+        statusBar=lambda: SimpleNamespace(showMessage=lambda msg, *args: data_messages.append(msg)),
         update_text=SimpleNamespace(setText=lambda t: None),
         update_bar=SimpleNamespace(show=lambda: None),
         tray=SimpleNamespace(showMessage=lambda *a: shown.append(a[1])),
@@ -73,7 +77,7 @@ def _win():
     win.check_update = lambda manual=False: MainWindow.check_update(win, manual)
     win._retire_when_done = lambda attr, worker: MainWindow._retire_when_done(win, attr, worker)
     win._sync_data_now = lambda: "统计数据已是最新。"
-    win._data_line = lambda: MainWindow._data_line(win)
+    win._on_data_synced = lambda msg: MainWindow._on_data_synced(win, msg)
     win._apply_cloud = lambda cfg: None
     win._in_game = lambda: False
     win._toast = lambda t: MainWindow._toast(win, t)
@@ -104,6 +108,18 @@ def test_check_skips_while_previous_still_running(boxes):
     assert len(FakeWorker.started) == 2
 
 
+def test_busy_software_check_does_not_block_manual_statistics_or_its_retry(boxes):
+    win, shown = _win()
+    win.engine.cloud_changed = lambda: shown.append("wake")
+    win.check_update()
+    version = win._worker
+    win.check_update(manual=True)
+    assert version is win._worker and win._data_worker.isRunning()
+    win.engine.store.sync_state = "failed"
+    win._data_worker.data_done.emit("统计检查失败")
+    assert shown == ["wake"] and win.data_messages[-1] == "统计检查失败"
+
+
 def test_tray_notice_once_per_version():
     win, shown = _win()
     info = {"version": "0.3.31", "file": "DDHEX-Setup-0.3.31.exe", "sha256": "0" * 64, "url": "http://x/a.exe"}
@@ -116,23 +132,79 @@ def test_tray_notice_once_per_version():
 def test_manual_check_reports_every_outcome(boxes, monkeypatch):
     win, shown = _win()
     win.check_update(manual=True)
-    w = FakeWorker.started[-1]
-    assert w.strict and not win.btn_check.enabled and w.data_sync  # 手动检查顺带同步统计数据
-    w.data_done.emit(w.data_sync())
+    w, data = win._worker, win._data_worker
+    assert w.strict and not win.btn_check.enabled and data.data_sync
+    assert w.mode == "check" and data.mode == "data"
+    assert len(FakeWorker.started) == 2
     w.uptodate.emit()
     w.finished.emit()
-    assert "最新版本" in boxes[-1] and "统计数据已是最新" in boxes[-1] and win.btn_check.enabled
+    assert "最新版本" in boxes[-1] and win.btn_check.enabled
     assert win._worker is None and w.deleted  # 查完就删线程对象，不留在主窗口下
 
     win.check_update(manual=True)
-    FakeWorker.started[-1].failed.emit("连接超时")
+    assert win._data_worker is data and len(FakeWorker.started) == 3  # 正在同步，不能重复启动
+    win._worker.failed.emit("连接超时")
     assert shown[-1] == "失败：连接超时"
+    data.data_done.emit(data.data_sync())
+    data.finished.emit()
+    assert win.data_messages[-1] == "统计数据已是最新。"
+    assert win._data_worker is None and data.deleted
 
     win._worker.running = False
     monkeypatch.setattr(mainwindow.QMessageBox, "question", lambda *a: mainwindow.QMessageBox.Yes)
     win.check_update(manual=True)
-    FakeWorker.started[-1].found.emit({"version": "9.9.9", "file": "DDHEX-Setup-9.9.9.exe", "sha256": "0" * 64})
+    win._worker.found.emit({"version": "9.9.9", "file": "DDHEX-Setup-9.9.9.exe", "sha256": "0" * 64})
     assert shown[-1] == "开始下载"  # 用户点"是"直接下载，不再弹托盘通知
+
+
+@pytest.mark.parametrize("slow", ["data", "version"])
+def test_manual_checks_report_independently(slow, monkeypatch, qt_application, store, tmp_path):
+    from PySide6.QtCore import QEvent
+
+    from lolhex.config import Settings
+    from lolhex.engine import Engine
+
+    waiting, release = threading.Event(), threading.Event()
+    messages = []
+
+    def check(which):
+        if which == slow:
+            waiting.set()
+            release.wait(5)
+            raise RuntimeError("模拟超时")
+        return "统计检查完成" if which == "data" else None
+
+    monkeypatch.setattr(mainwindow.update, "check", lambda *a, **kw: check("version"))
+    monkeypatch.setattr(mainwindow.update, "enabled", lambda: True)
+    monkeypatch.setattr(mainwindow.QMessageBox, "information", lambda parent, title, text: messages.append(text))
+    monkeypatch.setattr(mainwindow.web_ui, "webengine_available", lambda: False)
+    engine = Engine(Settings(), home=tmp_path, store=store)
+    win = MainWindow(engine, SimpleNamespace(set_visible=lambda *a: None))
+    win._sync_data_now = lambda: check("data")
+    win._check_failed = messages.append
+    win.check_update(manual=True)
+    fast, blocked = ((win._worker, win._data_worker) if slow == "data" else (win._data_worker, win._worker))
+    try:
+        assert waiting.wait(3) and fast.wait(3000)
+        qt_application.processEvents()
+        assert blocked.isRunning()
+        if slow == "data":
+            assert "最新版本" in messages[0]
+        else:
+            assert win.statusBar().currentMessage() == "统计检查完成"
+    finally:
+        release.set()
+        assert blocked.wait(3000)
+        qt_application.processEvents()
+        qt_application.sendPostedEvents(None, QEvent.DeferredDelete)
+        win.deleteLater()
+    assert win._worker is None and win._data_worker is None
+    assert not win.findChildren(mainwindow.UpdateWorker)
+    if slow == "data":
+        assert "统计检查失败" in win.statusBar().currentMessage()
+    else:
+        assert messages == ["模拟超时"]
+
 
 def test_mirror_result_offers_download_page():
     """GitHub 连不上、从镜像查到的新版本：没有安装包地址，按钮变成「去下载」。"""

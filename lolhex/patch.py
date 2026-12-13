@@ -58,7 +58,8 @@ def sources_for(version: str) -> list[str]:
 
 SOURCES = sources_for("0")  # 只用作默认值的形状；实际按要更新到的版本取 sources_for(version)
 # 会随我们发版变化的文件；其余都是第三方库（Qt、OpenCV、识别模型……），变了就要完整安装包
-PATCHABLE_PREFIXES = ("DD HEX.exe", "_internal/base_library.zip", "_internal/lolhex/")
+LOLHEX_PREFIX = "_internal/lolhex/"
+PATCHABLE_PREFIXES = ("DD HEX.exe", "_internal/base_library.zip", LOLHEX_PREFIX)
 STAGING, BACKUP = "_update_new", "_update_old"
 ROLLBACK_INCOMPLETE = "update-rollback-incomplete.txt"  # 有这个文件就说明旧文件没全部还原，_update_old 不能删
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{0763032E-8343-4ADC-8A9F-F1625DFA68B7}_is1"
@@ -127,16 +128,33 @@ def _contained_path(root: Path, rel: str) -> Path:
     return target
 
 
-def check_manifest(m: dict, version: str) -> dict:
-    if not isinstance(m, dict) or m.get("schema_version") != 1 or m.get("version") != version:
+def _valid_size(value: object) -> bool:
+    return type(value) is int and value >= 0  # JSON 的 true/false 不能当作字节数
+
+
+def check_manifest(m: dict, version: str | None = None) -> dict:
+    if (not isinstance(m, dict) or type(m.get("schema_version")) is not int or m["schema_version"] != 1
+            or not isinstance(m.get("version"), str) or not m["version"]):
+        raise NeedFullInstall("更新清单版本无效")
+    if version is not None and m["version"] != version:
         raise NeedFullInstall(f"更新清单不是 {version} 的")
     files, patchable = m.get("files"), m.get("patchable")
-    if not isinstance(files, dict) or not isinstance(patchable, list):
+    if not isinstance(files, dict) or not files or not isinstance(patchable, list):
         raise NeedFullInstall("更新清单不完整")
-    for rel in files:
+    for rel, meta in files.items():
         _relative_path(rel)
+        if (not isinstance(meta, dict) or not _valid_size(meta.get("size"))
+                or not isinstance(meta.get("sha256"), str) or not re.fullmatch(r"[0-9a-fA-F]{64}", meta["sha256"])
+                or ("packed" in meta and not _valid_size(meta["packed"]))):
+            raise NeedFullInstall(f"更新文件元数据无效：{rel}")
+    if PATCHABLE_PREFIXES[0] not in files and not any(rel.startswith(LOLHEX_PREFIX) for rel in files):
+        raise NeedFullInstall("更新清单缺少主程序和核心文件")
     if any(not isinstance(rel, str) for rel in patchable) or not set(patchable) <= set(files):
         raise NeedFullInstall("更新清单不完整")
+    # 发版脚本把 gzip 字节数单独存成 {相对路径: 压缩大小}，下载进度直接使用这些值。
+    packed = m.get("packed", {})
+    if not isinstance(packed, dict) or any(rel not in files or not _valid_size(n) for rel, n in packed.items()):
+        raise NeedFullInstall("更新清单的压缩大小无效")
     return m
 
 
@@ -154,21 +172,32 @@ def fetch_manifest(version: str, sources=SOURCES, timeout: float = 15) -> tuple[
     raise NeedFullInstall("拿不到更新清单：" + "；".join(errors))
 
 
+def _installed_lolhex(root: Path) -> list[str]:
+    return [p.relative_to(root).as_posix() for p in (root / LOLHEX_PREFIX).rglob("*") if p.is_file()]
+
+
+def _check_stale(installed: list[str], stale: list[str]) -> None:
+    # 仅含主程序的清单不代表要移除全部本机资源。目录布局完全变化也交给整包处理。
+    if installed and stale and set(installed).issubset(stale):
+        raise NeedFullInstall("增量更新不能删除全部 lolhex 文件")
+
+
 def plan(manifest: dict, root: Path) -> tuple[list[str], list[str]]:
     """和本机文件比较，返回 (要下载的文件, 要删掉的文件)。有第三方库变了就抛 NeedFullInstall。"""
     root = Path(root)
-    check_manifest(manifest, manifest.get("version"))
+    check_manifest(manifest)
     files, patchable = manifest["files"], set(manifest["patchable"])
     changed = []
     for rel, f in files.items():
         p = _contained_path(root, rel)
-        if p.is_file() and p.stat().st_size == f["size"] and sha256_file(p) == f["sha256"]:
+        if p.is_file() and p.stat().st_size == f["size"] and sha256_file(p) == f["sha256"].lower():
             continue
         if rel not in patchable:
             raise NeedFullInstall(f"{rel} 也变了，要用完整安装包")
         changed.append(rel)
-    stale = [p.relative_to(root).as_posix() for p in (root / "_internal" / "lolhex").rglob("*")
-             if p.is_file() and p.relative_to(root).as_posix() not in files] if (root / "_internal" / "lolhex").is_dir() else []
+    installed = _installed_lolhex(root)
+    stale = [rel for rel in installed if rel not in files]
+    _check_stale(installed, stale)
     return changed, stale
 
 
@@ -190,7 +219,7 @@ def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, pr
              timeout: float = 30) -> Path:
     """下载变了的文件到 <root>/_update_new，逐个校验 SHA-256。返回暂存目录。"""
     from .data import http
-    check_manifest(manifest, manifest.get("version"))
+    check_manifest(manifest)
     staging = _contained_path(Path(root), STAGING)
     for rel in changed:
         _relative_path(rel)
@@ -199,9 +228,12 @@ def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, pr
         _contained_path(staging, rel)
     shutil.rmtree(staging, ignore_errors=True)
     gz = manifest.get("encoding") == "gzip"
-    packed = manifest.get("packed") or {}
+    packed = manifest.get("packed", {})
     # 进度按实际要下载的字节算：有压缩版就按压缩后的大小（清单里有记录时）
-    share = {rel: (packed.get(rel) if gz and packed.get(rel) else manifest["files"][rel]["size"]) for rel in changed}
+    share = {}
+    for rel in changed:
+        meta = manifest["files"][rel]
+        share[rel] = packed.get(rel, meta.get("packed", meta["size"])) if gz else meta["size"]
     total = sum(share.values())
     finished = 0  # 已经下完的文件的字节数
 
@@ -223,13 +255,13 @@ def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, pr
                         got[0] += n
                         report(got[0])
                     try:
-                        expected_size = int(want["size"])
+                        expected_size = want["size"]
                         max_dl = max(expected_size * 2, expected_size + 1024 * 1024)
                         raw = http.fetch(f"{base}/files/{rel}{suffix}", headers=cloud.headers(base + "/"), timeout=timeout,
                                          on_bytes=on_bytes, max_bytes=max_dl)
                         data = _decompress_limited(raw, expected_size) if suffix else raw
                         if len(data) != expected_size or not hmac.compare_digest(
-                                hashlib.sha256(data).hexdigest().lower(), str(want["sha256"]).lower()):
+                                hashlib.sha256(data).hexdigest(), want["sha256"].lower()):
                             raise ValueError("校验不对")
                         body = data
                         finished += share[rel]
@@ -263,6 +295,8 @@ def apply_script(root: Path, changed: list[str], stale: list[str], pid: int, ver
         _contained_path(backup, rel)
     for rel in changed:
         _contained_path(staging, rel)
+    if stale:  # 下载期间本地文件可能变化，交给替换脚本前再确认一次。
+        _check_stale(_installed_lolhex(root), stale)
 
     def q(s: str) -> str:
         return "'" + str(s).replace("'", "''") + "'"

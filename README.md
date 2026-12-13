@@ -1,14 +1,14 @@
-# DD HEX 海克斯助手 0.2.2
+# DD HEX 海克斯助手 0.2.3
 
 基于 [czgreat/aramhex](https://github.com/czgreat/aramhex) 的独立 Windows 衍生版本。暂定品牌为 **DD HEX**，不是原作者发行版，也不暗示原作者为本版本背书。
 
-第一版保留截图 OCR、选英雄胜率、三/四选一推荐、出装与加点、游戏浮窗和托盘。只截屏识别，不读取游戏内存、不注入、不接 LCU 或游戏 2999 接口、不模拟输入。
+支持截图 OCR、选英雄胜率、三/四选一推荐、出装与加点、游戏浮窗和托盘。只截屏识别，不读取游戏内存、不注入、不接 LCU 或游戏 2999 接口、不模拟输入。
 
-## 0.2.2 正式版 · 独立更新源与自动镜像数据同步
+## 软件与数据更新
 
-- 软件更新源已配置为 **`ohoho395/DD-HEX`**（支持在设置中一键检查并校验下载 GitHub Releases 新版本）；
-- 统计数据源已指向自动定时同步的镜像仓库 **`ohoho395/ddhex-data`**（每 6 小时自动同步自 `czgreat/aramhex-data`，保留 CC BY-NC 4.0 署名与非商用许可），默认开启统计自动更新并校验 SHA-256；
-- 桌面主窗口内置离线 Chromium（`PySide6-Addons` / `QWebEngineView`，不依赖 Edge / WebView2），100% 还原液态玻璃极简风格与真实毛玻璃折射效果，支持 **夜间模式 / 日间模式** 一键切换并持久保存。
+- 软件更新源为 **`ohoho395/DD-HEX`**。程序定期检查 GitHub Releases，也可在设置中手动检查。发现新版本后，点击「立即更新」可查看下载进度。英雄、海克斯、装备等官方资料随软件更新。
+- 默认开启统计更新，可在设置中关闭。数据镜像 **`ohoho395/ddhex-data`** 每 6 小时从 `czgreat/aramhex-data` 同步。程序优先访问 GitHub，连接失败时回退到 jsDelivr CDN。支持 XZ 单包压缩下载，单包不可用时逐个下载文件，按 SHA-256 校验。更新失败时继续使用本地快照。
+- 默认界面使用内置 Chromium（`QWebEngineView`，无需 Edge 或 WebView2），支持夜间和日间模式。页面加载或渲染失败时自动切换到原生 Qt 界面。
 
 ![英雄资料页（夜间模式）](docs/liquid-glass/Hero-Dark.png)
 
@@ -16,19 +16,19 @@
 
 [选卡页](docs/liquid-glass/Choice-Dark.png) · [设置页（夜间）](docs/liquid-glass/Settings-Dark.png) · [设置页（日间）](docs/liquid-glass/Settings-Light.png) · [游戏内助手展开效果](docs/liquid-glass/Overlay-Dark.png)
 
-## 第一版改动
+## 独立版功能
 
-- 独立版本 `0.2.2`、DD 图标、`DD HEX.exe`、安装 AppId、单实例、自启项和 `%APPDATA%\DD HEX` 数据目录，便携版仍使用程序旁 `userdata`。
+- DD 图标、`DD HEX.exe`、安装 AppId、单实例、自启项和 `%APPDATA%\DD HEX` 数据目录均独立，便携版使用程序旁的 `userdata`。
 - 设置里可调：胜率数字显示、平滑强度（默认 300 局）、首选样本门槛（默认 1000 局）。修改立即生效并保存；原始胜率、场次和数据口径保留。数据不足时明确标注。
-- 默认使用内置快照；统计更新需要主动勾选，之后仅从公开 `czgreat/aramhex-data` GitHub 数据仓库获取并校验 SHA-256。数据是部分对局样本，不代表全服，不保证预测结果。
-- 忽略原版云控缓存，禁用匿名编号、日志上传、远程调试及账号查分。软件更新源默认留空，保留独立仓库更新、增量替换与回滚实现，拒绝原作者程序/数据仓库作为软件更新源。
+- 数据是部分对局样本，不代表全服，不保证预测结果。统计数据仅限非商业使用。
+- 忽略原版云控缓存，禁用匿名编号、日志上传、远程调试及账号查分。保留增量替换与回滚功能，拒绝使用原作者的程序或数据仓库更新软件。
 - 增加离线推荐演示，保留截图文件 OCR 排查入口和 Windows GUI/OCR 打包自检。正式 Windows 安装包和便携包发布到 GitHub Releases。手动测试构建在 Actions 保留 3 天。
 
 ## Windows 正式版下载
 
-- [安装包](https://github.com/ohoho395/DD-HEX/releases/download/v0.2.2/DDHEX-Setup-0.2.2.exe) · 适合常用电脑，安装后从开始菜单启动。
-- [便携包](https://github.com/ohoho395/DD-HEX/releases/download/v0.2.2/DDHEX-Portable-0.2.2.zip) · 完整解压到可写目录，双击 DD HEX.exe。
-- [SHA-256 校验和](https://github.com/ohoho395/DD-HEX/releases/download/v0.2.2/SHA256SUMS.txt)
+- [安装包](https://github.com/ohoho395/DD-HEX/releases/download/v0.2.3/DDHEX-Setup-0.2.3.exe) · 适合常用电脑，安装后从开始菜单启动。
+- [便携包](https://github.com/ohoho395/DD-HEX/releases/download/v0.2.3/DDHEX-Portable-0.2.3.zip) · 完整解压到可写目录，双击 DD HEX.exe。
+- [SHA-256 校验和](https://github.com/ohoho395/DD-HEX/releases/download/v0.2.3/SHA256SUMS.txt)
 
 面向 Windows 10/11 x64，已包含 Python 运行时和本地 OCR 模型。内置统计口径见[数据来源](docs/DATA-SOURCES.md)。
 

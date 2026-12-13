@@ -23,6 +23,17 @@ def condition(value):
 
 
 class TestDDHexPackaging(unittest.TestCase):
+    def test_release_version_matches_downloads_and_changelog(self):
+        from lolhex import __version__
+
+        self.assertEqual(__version__, "0.2.3")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        base = f"https://github.com/ohoho395/DD-HEX/releases/download/v{__version__}/"
+        for asset in (f"DDHEX-Setup-{__version__}.exe", f"DDHEX-Portable-{__version__}.zip", "SHA256SUMS.txt"):
+            self.assertIn(base + asset, readme)
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertEqual(next(line for line in changelog.splitlines() if line.startswith("## ")), f"## {__version__}")
+
     def test_independent_installer_identity(self):
         installer = (ROOT / "packaging/LolHex.iss").read_text(encoding="utf-8")
         self.assertIn("AppId={{0763032E-8343-4ADC-8A9F-F1625DFA68B7}", installer)
@@ -74,11 +85,7 @@ class TestDDHexPackaging(unittest.TestCase):
 
     def test_existing_portable_validation_cannot_publish(self):
         release = workflow("release.yml")
-        # The existing portable-validation route is present on main; branches
-        # without that validation feature still share the build/publish policy.
-        validation = release["jobs"].get("validate-portable")
-        if validation is None:
-            return
+        validation = release["jobs"]["validate-portable"]
         gate = condition(validation.get("if"))
         self.assertIn("github.event_name == 'workflow_dispatch'", gate)
         self.assertIn("inputs.portable_tag != ''", gate)
@@ -92,6 +99,21 @@ class TestDDHexPackaging(unittest.TestCase):
             self.assertNotIn("upload-artifact", step.get("uses", ""))
         for command in ("gh release create", "gh release upload", "publish-release.py", "git push"):
             self.assertNotIn(command, commands)
+
+    def test_portable_validation_matches_pyinstaller_archive(self):
+        steps = workflow("release.yml")["jobs"]["validate-portable"]["steps"]
+        commands = "\n".join(step.get("run", "") for step in steps)
+        build = (ROOT / "packaging/build.ps1").read_text(encoding="utf-8")
+        for part in ("DDHEX-Portable-$version.zip", "DD HEX-$version", "portable.txt", "DD HEX.exe", "--self-test-gui"):
+            self.assertIn(part, build)
+            self.assertIn(part, commands)
+        self.assertIn("$env:PORTABLE_TAG.Substring(1)", commands)
+        self.assertLess(commands.index("Get-FileHash"), commands.index("Expand-Archive"))
+        self.assertLess(commands.index("Expand-Archive"), commands.index("Start-Process"))
+        for field in ("success", "gui_ok", "ocr_ok", "platform", "version"):
+            self.assertIn(f"$gui.{field}", commands)
+        for legacy in ("DD-HEX-*-Windows-x64.zip", "build-info.json", "runtime/python.exe", "Portable-Validate.py"):
+            self.assertNotIn(legacy, commands.replace("\\", "/"))
 
     def test_reusable_windows_build_declares_boolean_publication_input(self):
         shared = workflow("windows-package.yml")

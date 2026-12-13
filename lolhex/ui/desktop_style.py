@@ -387,7 +387,7 @@ def style_sheet(theme: str = "dark") -> str:
     popup_bg = "#161C2B" if normalize_theme(theme) == "dark" else "#F8FBFF"
     popup_border = "#2D3750" if normalize_theme(theme) == "dark" else "#CBD6E8"
     return f"""
-QMainWindow, QMessageBox {{background:{t['bg']}; color:{t['ink']};}}
+QMainWindow, QMessageBox, QStatusBar {{background:{t['bg']}; color:{t['ink']};}}
 QWidget#desktop {{background:transparent; color:{t['ink']};}}
 QScrollArea, QScrollArea > QWidget > QWidget {{background:transparent;}}
 QWidget#page, QWidget#settingsForm {{background:transparent; color:{t['ink']};}}
@@ -419,6 +419,7 @@ QFrame#settingGroup {{
 QLabel#toolbarBrand {{font-size:15px; font-weight:700; color:{t['ink']};}}
 QLabel#sectionName {{color:{t['ink']}; font-size:16px; font-weight:650; padding-bottom:4px;}}
 QLabel#mutedLabel {{color:{t['muted']};}}
+QLabel#mutedLabel[error="true"] {{color:{t['warn']};}}
 
 QPushButton {{
     color:{t['ink']}; background:{t['btn_bg']}; border:1px solid {t['btn_border']};

@@ -1,7 +1,7 @@
 # 打包：PyInstaller 生成程序目录 → GUI 自检 → Inno Setup 安装版 + 便携版 ZIP + SHA256SUMS.txt。
 # 用法（PowerShell 7）：pwsh -NoProfile -File packaging/build.ps1 [-PythonExe <python>] [-InnoCompiler <ISCC.exe>] [-PortableOnly] [-TestTag test.1]
 # -PortableOnly：只出便携版（测试版自己用，不需要 Inno Setup）
-# -TestTag：测试包可带独立版本后缀，例如「0.1.0-test.1」。
+# -TestTag：测试包可带独立版本后缀，例如「<版本>-test.1」。
 #           测试包自动附带空的 debug.txt，解压运行即开启详细日志和自动截图。
 # 输出：build/release/DDHEX-Setup-<版本>.exe、DDHEX-Portable-<版本>.zip、SHA256SUMS.txt
 param([string]$PythonExe, [string]$InnoCompiler, [switch]$PortableOnly, [string]$TestTag)
@@ -111,8 +111,10 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item -Recurse (Join-Path $dist '*') $stage
 Set-Content -LiteralPath (Join-Path $stage 'portable.txt') -Encoding utf8 -Value @'
 这是便携版：配置、日志和下载的数据都放在本目录的 userdata 文件夹里，不写系统目录。
-删除整个文件夹即可卸载。请从此独立版本的维护者处获取新版，退出后替换程序文件，保留 userdata。
-默认离线，不连接原作者的更新或统计服务。内置统计数据仅限非商业使用，详见 NOTICE.md。
+删除整个文件夹即可卸载。手动升级时请先退出助手，解压新包后保留原来的 userdata。
+软件更新源为 GitHub 的 ohoho395/DD-HEX，英雄、海克斯、装备等官方资料随软件更新。
+默认开启统计更新，可在设置中关闭。数据镜像为 ohoho395/ddhex-data，支持 jsDelivr CDN 回退和 XZ 单包压缩下载，按 SHA-256 校验。
+统计数据仅限非商业使用，详见 NOTICE.md。
 '@
 Copy-Item (Join-Path $root 'LICENSE') $stage
 $zip = "DDHEX-Portable-$version.zip"

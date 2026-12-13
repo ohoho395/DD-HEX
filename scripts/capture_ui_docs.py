@@ -1,4 +1,4 @@
-"""Render real 0.2.0 PySide6 screenshots for README documentation on Windows."""
+"""Render real PySide6 screenshots for README documentation on Windows."""
 from __future__ import annotations
 
 import sys

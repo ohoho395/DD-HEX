@@ -175,20 +175,24 @@ class AugmentDetector:
         self.group_confirm = defaults.group_confirm
         self.idle_ocr_guard = defaults.idle_ocr_guard
         self._idle_read_at = float("-inf")
-        self.calibration: Calibration | None = None
+        # 识别线程写回读卡结果，和别的线程清空跟踪状态互斥；OCR 本身不在锁里
+        self._track_lock = threading.RLock()
+        with self._track_lock:
+            self.calibration: Calibration | None = self._load_calibration()
+        n = self._n()
+        self._defer_calibration = False
+        self._pending_calibration: Calibration | None = None
         self._last_fp: np.ndarray | None = None
         self._last_result: Offer | None = None
         self._last_window: Rect | None = None
-        self._cells: list[dict | None] = [None] * 3
-        # 识别线程写回读卡结果，和别的线程清空跟踪状态互斥；OCR 本身不在锁里
-        self._track_lock = threading.RLock()
+        self._cells: list[dict | None] = [None] * n
         self._stable: Offer | None = None
-        self._pending: list[dict | None] = [None] * 3
+        self._pending: list[dict | None] = [None] * n
         self._low_match_reads = 0  # 已稳定后，有限次数的新 OCR 确认；缓存空值不作新证据。
         self._garbled_reads = 0    # 连续几次标题条只读到半截名字（见 GARBLED_READS）
         self._garbled_since = 0.0  # 第一次读到半截名字的时刻
         self._group_target: list[str | None] | None = None
-        self._group_counts: list[int] = [0] * 3
+        self._group_counts: list[int] = [0] * n
         self._group_since = 0.0
         self._observation = 0
         self._color_logged: set[tuple] = set()  # 记过日志的颜色冲突 (aid, 看到的颜色, 处置方式)，每种只记一次
@@ -201,13 +205,12 @@ class AugmentDetector:
                      "full": 0, "full_s": 0.0, "full_cpu": 0.0,
                      "full_lines": 0, "full_matches": 0, "strip_cache": 0,
                      "name_reject": 0, "color_reject": 0, "color_trust": 0, "pending": 0}
-        self.calibration = self._load_calibration()
-        self._cells, self._pending = [None] * self._n(), [None] * self._n()
-        self._group_counts = [0] * self._n()
 
     def _n(self) -> int:
         """当前定位的卡片数（三选一或四选一）；各列跟踪状态都按它的长度。"""
-        return self.calibration.count if self.calibration is not None else 3
+        with self._track_lock:
+            cal = self.calibration
+            return cal.count if cal is not None else 3
 
     def _layout_changed(self) -> None:
         """换成另一种卡片数：上一组卡的跟踪状态不能按列对到新布局上。"""
@@ -257,15 +260,9 @@ class AugmentDetector:
     def clear_tracking(self) -> None:
         """离开对局时保留定位校准，丢弃上一局标题与待确认读数。"""
         with self._track_lock:
-            self._last_fp = self._last_result = self._last_window = None
+            self._layout_changed()
             self._idle_read_at = float("-inf")
-            self._cells = [None] * self._n()
-            self._stable = None
-            self._pending = [None] * self._n()
-            self._low_match_reads = 0
             self._garbled_reads = 0
-            self._group_target = None
-            self._group_counts = [0] * self._n()
 
     @property
     def layout_suspect(self) -> bool:
@@ -300,60 +297,65 @@ class AugmentDetector:
                 self._low_match_reads = 0
             self._color_check = value
 
-    def calibrated_for(self, w: int, h: int) -> bool:
+    def _calibration_for(self, w: int, h: int) -> Calibration | None:
         # 云控 features.four_choice=false（1.1.9）：手上的四选一位置也不算数，ensure_calibration 换回三选一默认位置
-        return (self.calibration is not None and tuple(self.calibration.size) == (w, h)
-                and (self.calibration.count == 3 or cloud.feature("four_choice")))
+        with self._track_lock:
+            cal = self.calibration
+            if (cal is not None and tuple(cal.size) == (w, h)
+                    and (cal.count == 3 or cloud.feature("four_choice"))):
+                return cal
+            return None
+
+    def calibrated_for(self, w: int, h: int) -> bool:
+        return self._calibration_for(w, h) is not None
 
     def confirmed_for(self, w: int, h: int) -> bool:
-        return self.calibrated_for(w, h) and not self.calibration.guess
+        with self._track_lock:
+            cal = self._calibration_for(w, h)
+            return cal is not None and not cal.guess
 
     def ensure_calibration(self, w: int, h: int) -> None:
         """这个窗口大小还没校准过：先用默认位置，第一次选海克斯就能走轻量检查。"""
-        if not self.calibrated_for(w, h):
-            self._idle_read_at = float("-inf")
-            self.calibration = Calibration.default(w, h)
-            self._last_fp = None
-            self._cells = [None] * self._n()
-            self._stable = None
-            self._pending = [None] * self._n()
-            self._low_match_reads = 0
-            self._group_target = None
-            self._group_counts = [0] * self._n()
+        with self._track_lock:
+            if not self.calibrated_for(w, h):
+                self.calibration = Calibration.default(w, h)
+                self.clear_tracking()
 
     def reset_calibration(self) -> None:
         with self._track_lock:
-            self._idle_read_at = float("-inf")
             self.calibration = None
-            self._last_fp = None
-            self._cells = [None] * self._n()
-            self._stable = None
-            self._pending = [None] * self._n()
-            self._low_match_reads = 0
-            self._group_target = None
-            self._group_counts = [0] * self._n()
-        if self.calib_path and self.calib_path.exists():
-            self.calib_path.unlink()
+            self.clear_tracking()
+            if self.calib_path:
+                self.calib_path.unlink(missing_ok=True)
 
     def _save_calibration(self) -> None:
-        if getattr(self, "_defer_calibration", False):
-            self._calibration_dirty = True
-            return
-        self._write_calibration()
+        with self._track_lock:
+            if self._defer_calibration:
+                self._pending_calibration = self.calibration
+                return
+            self._write_calibration()
 
     def _write_calibration(self) -> None:
-        if self.calib_path and self.calibration:
-            self.calib_path.write_text(json.dumps({"boxes": self.calibration.boxes,
-                                                   "size": self.calibration.size}), encoding="utf-8")
+        with self._track_lock:
+            cal = self.calibration
+            if self.calib_path and cal is not None:
+                self.calib_path.write_text(json.dumps({"boxes": cal.boxes, "size": cal.size}), encoding="utf-8")
 
     @contextmanager
     def defer_calibration_writes(self):
         """扫描结果仍属当前窗口才提交定位；过时帧不能先污染磁盘。"""
-        self._defer_calibration, self._calibration_dirty = True, False
+        def commit():
+            with self._track_lock:
+                if self._pending_calibration is not None and self._pending_calibration is self.calibration:
+                    self._write_calibration()
+
+        with self._track_lock:
+            self._defer_calibration = True
         try:
-            yield lambda: self._write_calibration() if self._calibration_dirty else None
+            yield commit
         finally:
-            self._defer_calibration, self._calibration_dirty = False, False
+            with self._track_lock:
+                self._defer_calibration, self._pending_calibration = False, None
 
     # ---------- 1. 全区域扫描 ----------
 
@@ -369,9 +371,12 @@ class AugmentDetector:
 
     def _scan_full(self, frame: np.ndarray, origin: tuple[int, int]) -> Offer | None:
         H, W = frame.shape[:2]
-        if not self.calibrated_for(W, H):
-            self._stable = None
-            self._pending = [None] * self._n()
+        with self._track_lock:
+            cal = self._calibration_for(W, H)
+            cells_ref = self._cells
+            if cal is None:
+                self._stable = None
+                self._pending = [None] * self._n()
         x0, y0, x1, y1 = _band(W, H)
         band = frame[y0:y1, x0:x1]
         scale = min(1.0, DETECT_MAX_W / max(1, band.shape[1]))
@@ -382,8 +387,7 @@ class AugmentDetector:
         if callable(priority):
             from .title_rows import title_groups, title_plan
             # 提前收工只按三选一判断；四选一定位时先用默认三列，四张卡走完整认字。
-            reference = (self.calibration if self.calibrated_for(W, H) and self._n() == 3
-                         else Calibration.default(W, H))
+            reference = cal if cal is not None and cal.count == 3 else Calibration.default(W, H)
             regions = [tuple((v - (x0 if j % 2 == 0 else y0)) * scale for j, v in enumerate(box))
                        for box in reference.pixel_boxes(W, H)]
             def accept_titles(candidates, prefix):
@@ -441,21 +445,25 @@ class AugmentDetector:
         count, idx = self._layout_columns(group, W, H)
         slots, texts, scores, boxes = self._assign_columns(group, W, count=count, idx=idx)
         complete = len(group) == count
-        if complete:
-            if not self._calibrate(group, W, H):
-                return None  # 不发布错误位置，也不污染已确认的校准。
-            boxes = self.calibration.pixel_boxes(W, H)
-        else:
-            # 整块扫描已找到卡片，旧条带的空缓存不能遮掉这次恢复。
-            self._last_fp = self._last_result = self._last_window = None
-            self._cells = [None] * self._n()
-        self._low_match_reads = 0
-        ox, oy = origin
-        sboxes = [None if b is None else (b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy) for b in boxes]
-        self._observation += 1
-        offer = Offer(slots, texts, scores, sboxes, padded=complete,
-                      source="full", observation=self._observation)
-        offer = self._stabilize(offer, [True] * count)
+        with self._track_lock:
+            if self._cells is not cells_ref:
+                return None  # 扫描期间清过跟踪或重置过校准，不能用旧画面重新定位。
+            if complete:
+                candidate = self._calibrate(group, W, H)
+                if candidate is None:
+                    return None  # 不发布错误位置，也不污染已确认的校准。
+                boxes = candidate.pixel_boxes(W, H)
+            else:
+                # 整块扫描已找到卡片，旧条带的空缓存不能遮掉这次恢复。
+                self._last_fp = self._last_result = self._last_window = None
+                self._cells = [None] * self._n()
+            self._low_match_reads = 0
+            ox, oy = origin
+            sboxes = [None if b is None else (b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy) for b in boxes]
+            self._observation += 1
+            offer = Offer(slots, texts, scores, sboxes, padded=complete,
+                          source="full", observation=self._observation)
+            offer = self._stabilize(offer, [True] * count)
         log.debug("海克斯OCR source=full observation=%d raw=%r matches=%r scores=%r",
                   offer.observation, texts, slots, scores)
         return offer
@@ -589,7 +597,7 @@ class AugmentDetector:
         boxes = [((c - half_w) / W, (cy - half_h) / H, (c + half_w) / W, (cy + half_h) / H) for c in centers]
         return Calibration(boxes, (W, H))
 
-    def _calibrate(self, group, W, H) -> bool:
+    def _calibrate(self, group, W, H) -> Calibration | None:
         candidate = self._calibration_candidate(group, W, H)
         boxes = candidate.boxes
         if not candidate.valid():
@@ -597,7 +605,7 @@ class AugmentDetector:
             if now-getattr(self, "_geometry_rejected_at", float("-inf")) >= 60:
                 self._geometry_rejected_at = now
                 log.warning("拒绝三选一校准：标题区域越界、重叠或顺序错误 boxes=%s @ %dx%d", boxes, W, H)
-            return False
+            return None
         with self._track_lock:
             before = self._n()
             self.calibration = candidate
@@ -608,9 +616,9 @@ class AugmentDetector:
             self._last_fp = self._last_result = self._last_window = None
             self._cells = [None] * self._n()
             self._low_match_reads = 0
-        self._save_calibration()
+            self._save_calibration()
         log.info("已校准%s标题位置：%s @ %dx%d", "四选一" if candidate.count == 4 else "三选一", boxes, W, H)
-        return True
+        return candidate
 
     def invalidate_cache(self) -> None:
         with self._track_lock:
@@ -621,10 +629,7 @@ class AugmentDetector:
     def strip_rect(self, win: Rect, cal: Calibration | None = None) -> Rect | None:
         """三个标题框的外接矩形（屏幕坐标），只截这一条。"""
         if cal is None:
-            with self._track_lock:
-                if not self.calibrated_for(win.width, win.height):
-                    return None
-                cal = self.calibration
+            cal = self._calibration_for(win.width, win.height)
         if cal is None or not cal.valid():
             return None
         pb = cal.pixel_boxes(win.width, win.height)
@@ -646,13 +651,16 @@ class AugmentDetector:
             if (not self.idle_ocr_guard or self._last_result is not None or self._stable is not None
                     or any(self._pending) or self._group_target is not None
                     or self._last_window != win
-                    or not self.confirmed_for(win.width, win.height)
-                    or not self.calibration.valid()
                     or not 0 <= now - self._idle_read_at < self.IDLE_RECHECK_S):
                 return False
+            cal = self._calibration_for(win.width, win.height)
+            if cal is None or cal.guess:
+                return False
             from .title_probe import TitleSignal, probe_titles
-            region = self.strip_rect(win)
-            signal = probe_titles(strip, self.calibration.pixel_boxes(win.width, win.height),
+            region = self.strip_rect(win, cal)
+            if region is None:
+                return False
+            signal = probe_titles(strip, cal.pixel_boxes(win.width, win.height),
                                   (region.left - win.left, region.top - win.top))
             self.cost["idle_probe"] = self.cost.get("idle_probe", 0) + 1
             if signal is not TitleSignal.EMPTY:
@@ -670,32 +678,37 @@ class AugmentDetector:
             # 省电路径故障不能阻断原识别；不记录图像或识别文字。
             self.cost["idle_probe_errors"] = self.cost.get("idle_probe_errors", 0) + 1
         fp = fingerprint(strip)
-        active = self._last_result is not None
-        confirming = self._stable is not None and 0 < self._low_match_reads < self.low_match_reads
-        due = any(c is None for c in self._cells) or (active and any(
-            now-c["at"] >= self.recheck_seconds for c in self._cells))
-        if self._last_window == win and not fp_changed(self._last_fp, fp) and not due and not any(self._pending) and not confirming and self._group_target is None:
-            self.cost["strip_cache"] += 1
-            log.debug("海克斯OCR source=cache observation=%d", self._observation)
-            return replace(self._last_result, source="cache") if self._last_result else None
-        if self._last_window != win:
-            self._cells = [None] * self._n()
-            self._low_match_reads = 0
-        self._last_fp = fp
-        self._last_window = win
+        with self._track_lock:
+            active = self._last_result is not None
+            confirming = self._stable is not None and 0 < self._low_match_reads < self.low_match_reads
+            due = any(c is None or (active and now - c["at"] >= self.recheck_seconds) for c in self._cells)
+            if (self._last_window == win and not fp_changed(self._last_fp, fp) and not due
+                    and not any(self._pending) and not confirming and self._group_target is None):
+                self.cost["strip_cache"] += 1
+                log.debug("海克斯OCR source=cache observation=%d", self._observation)
+                return replace(self._last_result, source="cache") if self._last_result else None
+            if self._last_window != win:
+                self._cells = [None] * self._n()
+                self._low_match_reads = 0
+            self._last_fp = fp
+            self._last_window = win
         t0, c0 = time.perf_counter(), time.thread_time()
         try:
-            result = self._read_strip(strip, win)
-            self._idle_read_at = time.monotonic()
-            return result
+            return self._read_strip(strip, win)
         finally:
             self.cost["strip"] += 1
             self.cost["strip_s"] += time.perf_counter() - t0
             self.cost["strip_cpu"] += time.thread_time() - c0
 
     def _read_strip(self, strip: np.ndarray, win: Rect) -> Offer | None:
+        # 校准与各列缓存必须取自同一轮；重置时四列还可能变回三列。
         with self._track_lock:
             cal = self.calibration
+            cells_ref = self._cells
+            pending = tuple(self._pending)
+            confirming = self._stable if 0 < self._low_match_reads < self.low_match_reads else None
+            group_pending = self._group_target is not None
+            active = self._last_result is not None
         if cal is None or not cal.valid():
             return None
         pb = cal.pixel_boxes(win.width, win.height)
@@ -712,16 +725,12 @@ class AugmentDetector:
         now = time.monotonic()
         crops = [strip[y0-sy:y1-sy, x0-sx:x1-sx] for x0, y0, x1, y1 in pb]
         fingerprints = [fingerprint(crop) for crop in crops]
-        # 取快照：别的线程（换窗口、对局结束）随时可能 clear_tracking 把 self._cells 换成空的，
-        # 这一轮全程按快照算，读完再写回；被清过就不写回旧读数
-        cells_ref = self._cells
         cells = list(cells_ref)
         changed = [old is None or fp_changed(old["fp"], fp)
                    for old, fp in zip(cells, fingerprints)]
-        confirming = self._stable is not None and 0 < self._low_match_reads < self.low_match_reads
-        urgent = any(changed) or any(self._pending) or confirming or self._group_target is not None
+        urgent = any(changed) or any(pending) or confirming is not None or group_pending
         expired = [i for i, old in enumerate(cells) if old is not None
-                   and self._last_result is not None and now-old["at"] >= self.recheck_seconds]
+                   and active and now-old["at"] >= self.recheck_seconds]
         # 定期检查一次只读一列；先响应变化，最迟两倍周期内仍安排复查，防动画饿死其他列。
         maintenance = min(expired, key=lambda i: cells[i]["at"]) if expired else None
         if maintenance is not None and urgent and now-cells[maintenance]["at"] < 2*self.recheck_seconds:
@@ -729,11 +738,11 @@ class AugmentDetector:
         for i, (x0, y0, x1, y1) in enumerate(pb):
             crop, fp = crops[i], fingerprints[i]
             old = cells[i]
-            read = (old is None or changed[i] or self._pending[i] is not None or self._group_target is not None or i == maintenance
+            read = (old is None or changed[i] or pending[i] is not None or group_pending or i == maintenance
                     # 低命中批次里读到的新名字还没走确认，恢复时必须重读；
                     # 只重读空列会把它留在原始缓存中，继续发布旧卡直到定期复查。
-                    or (confirming and old is not None
-                        and (old["aid"] is None or old["aid"] != self._stable.slots[i])))
+                    or (confirming is not None and old is not None
+                        and (old["aid"] is None or old["aid"] != confirming.slots[i])))
             if read:
                 scale = REC_HEIGHT / max(1, crop.shape[0])
                 txt, conf = self.ocr.recognize(_resize(crop, scale))
@@ -769,9 +778,10 @@ class AugmentDetector:
             boxes.append((win.left + x0, win.top + y0, win.left + x1, win.top + y1))
         # 检查和写回放在同一把锁里：clear_tracking 也拿这把锁，检查通过后不会再被清空
         with self._track_lock:
-            if self._cells is not cells_ref:
+            if self._cells is not cells_ref or self.calibration is not cal:
                 return None  # 读的时候被清空了（换窗口、对局结束）：这一轮的结果作废
             self._cells = cells
+            self._idle_read_at = time.monotonic()
             if any(fresh):
                 self._observation += 1
             offer = Offer(slots, texts, scores, boxes, padded=True, source="strip", observation=self._observation)
@@ -787,8 +797,8 @@ class AugmentDetector:
                              GARBLED_READS, texts, len(pb))
             elif any(fresh):
                 self._garbled_reads = 0
-            if self.calibration.guess and offer.matched() == len(pb):
-                self.calibration.guess = False  # 默认位置在本机对上了，存下来
+            if cal.guess and offer.matched() == len(pb):
+                cal.guess = False  # 默认位置在本机对上了，存下来
                 self._save_calibration()
             if offer.matched() >= 2:
                 if self._low_match_reads:
@@ -814,8 +824,9 @@ class AugmentDetector:
             return self._last_result
 
     @property
-    def pending_columns(self) -> tuple[bool, bool, bool]:
-        return self._stable.pending_columns if self._stable else (False,) * self._n()
+    def pending_columns(self) -> tuple[bool, ...]:
+        with self._track_lock:
+            return self._stable.pending_columns if self._stable else (False,) * self._n()
 
     def _mark_display_pending(self, offer: Offer, fresh: list[bool]) -> None:
         if self._stable is None:
@@ -905,9 +916,10 @@ class AugmentDetector:
 
     def column_of(self, x: int, y: int, win: Rect) -> int | None:
         """屏幕坐标 (x, y) 落在哪张卡的竖列上；用于记录玩家点了哪张。"""
-        if not self.calibrated_for(win.width, win.height):
+        cal = self._calibration_for(win.width, win.height)
+        if cal is None:
             return None
-        pb = self.calibration.pixel_boxes(win.width, win.height)
+        pb = cal.pixel_boxes(win.width, win.height)
         spacing = (pb[-1][0] - pb[0][0]) / (len(pb) - 1)
         title_y = (pb[0][1] + pb[0][3]) / 2 + win.top
         if abs(y - title_y) > 0.35 * win.height:

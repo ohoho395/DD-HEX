@@ -601,17 +601,17 @@ class ChampSelectLayer(_Layer):
                 big.setBold(True)
                 small = QFont("Microsoft YaHei UI")
                 small.setPixelSize(max(9, int(px * 0.85)))
-                win = s.get("win")
-                win_txt = _pct(win) if self.show_win else ""
+                rate = s.get("win")
+                win_txt = _pct(rate) if self.show_win else ""
                 grade = s.get("grade") or ""
                 if kind == "bench":
                     color = TAG_EMPHASIS if s in better else TAG_TEXT
                     r = QRect(int(x0 - 4), int(y1 + 2), int(pw + 8), int(px * 1.45))
                 elif kind == "cards":  # 卡片正下方
-                    color = win_color(win)
+                    color = win_color(rate)
                     r = QRect(int(x0 + pw * 0.07), int(y1 + 6), int(pw * 0.86), int(px * 3.0))
                 else:
-                    color = win_color(win)
+                    color = win_color(rate)
                     r = QRect(int(x1 + pw * 1.9), int((y0 + y1) / 2 - px * 1.5), int(pw * 1.2), int(px * 3.0))
                 p.setPen(Qt.NoPen)
                 p.setBrush(TAG_BEST_SURFACE if s is best or s is best_card else TAG_SURFACE)
@@ -1373,6 +1373,7 @@ class Overlay:
             self._tick()
         else:
             self.hotkey.sync(self.engine.settings.overlay_hotkey, False)
+            self.autoshot.cancel()
             self.panel.hide()
             self.badges.hide()
             self.champ.hide()
@@ -1407,15 +1408,16 @@ class Overlay:
         grect = win.client_rect(game) if game else None
         game_foreground = bool(grect and win.is_foreground(game))
         self.badges.update_from(snap, grect if game_foreground else None, game)
-        client = None if grect else win.find_client_window()
+        client = 0 if grect else win.find_client_window()
         crect = win.client_rect(client) if client else None
+        client_foreground = bool(crect and win.is_foreground(client))
         hotkey_active = (snap.get("phase") == "ingame" and game_foreground) or (
             snap.get("phase") == "client" and bool(snap.get("champ_select"))
-            and bool(crect and win.is_foreground(client)))
+            and client_foreground)
         self.hotkey.sync(self.engine.settings.overlay_hotkey, bool(hotkey_active))
         # 标注层置顶：客户端不在前台（切到别的窗口）时隐藏，免得盖在别的程序上
-        self.champ.update_from(snap, crect if crect and win.is_foreground(client) else None, client or 0)
-        self.autoshot.tick(snap, grect, crect if crect and win.is_foreground(client) else None)
+        self.champ.update_from(snap, crect if client_foreground else None, client or 0)
+        self.autoshot.tick(snap, game if game_foreground else 0, client if client_foreground else 0)
         self.panel.target_hwnd = game or client or 0
         self.panel.update_from(snap)
         self.panel.auto_hide(snap.get("phase"), bool(snap.get("champ_select")))

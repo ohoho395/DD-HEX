@@ -1,6 +1,6 @@
 # Windows 10/11 安装、运行与 EXE 打包
 
-适用 DD HEX 0.1.7 正式版，目标为 Windows 10/11 x64。普通用户可在 [GitHub Releases](https://github.com/ohoho395/DD-HEX/releases/tag/v0.1.7) 下载安装包或便携 ZIP。便携包请完整解压（包括 _internal），再双击 DD HEX.exe。两种分发都包含运行时和 OCR 模型。以下 Python 安装步骤供源码开发使用。
+适用 DD HEX 0.2.3 正式版，目标为 Windows 10/11 x64。普通用户可在 [GitHub Releases](https://github.com/ohoho395/DD-HEX/releases/tag/v0.2.3) 下载安装包或便携 ZIP。便携包请完整解压（包括 _internal），再双击 DD HEX.exe。两种分发都包含运行时和 OCR 模型。以下 Python 安装步骤供源码开发使用。
 
 ## 1. 安装依赖
 
@@ -38,7 +38,9 @@ py -3.13 -m venv .venv
 5. 进入游戏，选英雄和海克斯时自动截图识别并显示浮窗。英雄未识别时手动搜索；全英雄数据回退会明确提示。推荐卡显示场次和胜率，鼠标悬停查看评分理由。
 6. 修改立即生效并自动保存；重启保留偏好。关闭主窗口会缩到托盘，托盘菜单「退出」才会停止。
 
-软件更新源未配置时，点「检查更新」会明确说明未检查软件版本。统计更新默认关闭，点此按钮不会绕过关闭设置。确实需要刷新公开统计时，先勾选「从公开 GitHub 更新统计（仅限非商业使用）」；数据线程会被唤醒，或点击检查更新立即尝试，下载失败继续用本地快照。没有独立官方资料服务器，因此不会在线刷新腾讯资料。
+点击「检查更新」可分别检查软件和统计数据。发现软件新版本后，可点击「立即更新」并查看下载进度。英雄、海克斯、装备等官方资料随软件更新。
+
+默认开启统计更新，从 `ohoho395/ddhex-data` 镜像下载，支持 jsDelivr CDN 回退和 XZ 单包压缩下载，按 SHA-256 校验。下载失败时继续用本地快照。在设置中关闭统计更新后，手动检查也会跳过统计数据，软件更新不受影响。
 
 ## 4. 配置与调试
 
@@ -89,7 +91,7 @@ Remove-Item Env:\QT_QPA_PLATFORM -ErrorAction SilentlyContinue
 pwsh -NoProfile -File packaging\build.ps1 -PortableOnly
 ```
 
-输出：`build\release\DDHEX-Portable-0.1.7.zip`、`SHA256SUMS.txt`。解压整个文件夹，运行 `DD HEX.exe`。必须保留 `_internal`、OCR 模型、Qt 动态库、证书和许可证文件；不能只复制 EXE。目标机器无需另装 Python。
+脚本输出 `build\release\DDHEX-Portable-0.2.3.zip` 和 `SHA256SUMS.txt`。完整解压后运行 `DD HEX-0.2.3\DD HEX.exe`。必须保留 `_internal`、OCR 模型、Qt 动态库、证书和许可证文件，不能只复制 EXE。目标机器无需另装 Python。
 
 ## 7. 打包安装版
 
@@ -100,22 +102,23 @@ winget install --id JRSoftware.InnoSetup -e
 pwsh -NoProfile -File packaging\build.ps1
 ```
 
-若未自动找到编译器，用 `-InnoCompiler "C:\实际路径\ISCC.exe"`。脚本输出 `DDHEX-Setup-0.1.7.exe`、便携版 ZIP 和校验和。默认安装到当前用户 `%LOCALAPPDATA%\Programs\DD HEX`，独立 GUID，不覆盖 AramHex。
+若未自动找到编译器，用 `-InnoCompiler "C:\实际路径\ISCC.exe"`。脚本输出 `DDHEX-Setup-0.2.3.exe`、便携版 ZIP 和校验和。默认安装到当前用户 `%LOCALAPPDATA%\Programs\DD HEX`，独立 GUID，不覆盖 AramHex。
 
 构建过程检查内置资料、收集已安装组件许可证、构建 PyInstaller onedir，随后运行真实 Windows Qt/OpenCV/OCR 自检。自检失败或超时会停止，不生成发布安装包。检查 `build\gui-smoke.json` 的 `success`、`platform=windows`、`ocr_ok`、版本号。自检并不验证真实游戏、DPI、多屏、杀毒行为或更新回滚。
 
 打包未签名，公开分发前应评估代码签名，并实际验证 Windows 10/11。发布前核对根目录 MIT、NOTICE、CC BY-NC 全文和 `THIRD_PARTY_LICENSES`；Qt 保留动态库替换能力及相应源码访问说明。详细第三方分发事项见许可证目录 README。
 
-## 8. 日后启用自己的更新源
+## 8. 软件更新源与发布
 
-由维护者编辑 `lolhex/distribution.py`：将 `UPDATE_REPO = ""` 改成自己实际控制的 `owner/repository`，重新测试和打包。不要写原作者的程序或数据仓库；程序会拒绝它们。该版本没有默认官网、备用站和远程云控。
+软件更新源由 `lolhex/distribution.py` 中的 `UPDATE_REPO` 指定，当前为 `ohoho395/DD-HEX`。程序拒绝使用原作者的程序或数据仓库更新软件。该版本没有默认官网、备用站和远程云控。
 
-独立 Releases 使用 tag `v0.1.1` 等，发布资产 `DDHEX-Setup-0.1.1.exe` 和 `SHA256SUMS.txt`（或 GitHub asset SHA-256 digest）；正式版同时附 `DDHEX-Portable-0.1.1.zip`。保留的增量更新工具使用自己的 `updates-v<版本>` tag、manifest 和 gzip 文件，最低客户端与依赖变化必须核对，第三方依赖变化应完整安装。发布器继承了上游 1.1.9 的资料能力，独立官方资料最低客户端版本为 0.1.0。
+增量更新工具使用独立的 `updates-v<版本>` tag、manifest 和 gzip 文件，最低客户端与依赖变化必须核对，第三方依赖变化应完整安装。发布器继承了上游 1.1.9 的资料能力，独立官方资料最低客户端版本为 0.1.0。
 
 ### 正式发布与临时测试
 
 - **正式版**：先在要发布的提交更新 `lolhex.__version__`，再为该提交推送相同版本号的稳定标签（格式 `v主.次.补丁`）。Windows 作业运行测试、构建和 Qt/OCR 自检后，把安装包 `DDHEX-Setup-<版本>.exe`、便携包 `DDHEX-Portable-<版本>.zip` 和 `SHA256SUMS.txt` 直接上传到同一 GitHub Release。三份文件校验通过后才公开；Actions 不另存一份正式包。
 - **临时测试**：在 Actions 的 **DD HEX Windows 构建与发布 → Run workflow** 选择待测试分支，保持默认参数。安装包、便携包和校验文件作为一个测试 artifact 保留 **3 天**，可从该次运行下载。手动运行不会创建 Release。
+- 要**校验已发布的便携包**，请手动运行同一工作流，填写 `portable_tag`（如 `v0.2.3`）和 `portable_sha256`（对应 ZIP 的完整 SHA-256）。作业核对哈希和解压目录后，运行 `"DD HEX.exe" --self-test-gui <报告路径>`，检查 Windows Qt、OCR 和程序版本。
 - 预览或候选标签（如 `v1.2.3-rc.1`）不会触发正式发布。发布中断时应重跑原标签对应的作业；发现已发布文件不一致需使用新版本号。
 
 在「设置 → 本地存储 → 清理截图」可删除助手保存的选卡和调试截图。确认后显示删除数量。清理后仍按原规则保存新截图。

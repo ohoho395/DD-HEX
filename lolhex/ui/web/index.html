@@ -309,6 +309,16 @@
       background: var(--g-pill-active-bg); color: var(--g-pill-active-text);
       border-color: transparent; font-weight: 600;
     }
+    .pill-btn:disabled { opacity: 0.55; cursor: default; }
+    .update-bar {
+      display: flex; align-items: center; gap: 18px; padding: 14px 20px;
+      border: 1px solid var(--g-accent-rim); border-radius: 20px; background: var(--g-accent-soft);
+    }
+    .update-info { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+    .update-info strong { color: var(--g-accent); font-size: 15px; }
+    #update-notes { max-height: 5em; overflow-y: auto; white-space: pre-wrap; line-height: 1.6; }
+    #update-stage { margin-top: 6px; font-variant-numeric: tabular-nums; }
+    #update-progress { width: 100%; height: 8px; accent-color: var(--g-accent); }
     .offer-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
     .offer-grid.four { grid-template-columns: repeat(2, 1fr); }
     .offer-card {
@@ -324,6 +334,10 @@
       transform: translateY(-3px);
     }
     .offer-card.dim { opacity: 0.72; }
+    .offer-card.pending {
+      align-items: center; justify-content: center; border-style: dashed;
+      color: var(--g-sub); font-size: 15px;
+    }
     .offer-top { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--g-mute); }
     .best-tag { padding: 2px 9px; border-radius: 999px; background: var(--g-accent-soft); color: var(--g-accent); font-weight: 650; }
     .offer-name { font-size: 18px; font-weight: 650; color: var(--g-text); margin-top: 10px; }
@@ -362,6 +376,14 @@
       width: 88px; background: var(--g-pill-bg); color: var(--g-text);
       border: 1px solid var(--g-line); border-radius: 999px;
       padding: 6px 12px; font-size: 12px; text-align: right; outline: none;
+    }
+    #set-hotkey { width: 154px; text-align: center; cursor: pointer; }
+    #set-hotkey:focus { outline: 2px solid var(--g-accent); outline-offset: 2px; }
+    #hotkey-status { color: var(--g-text); }
+    #hotkey-status.error { color: var(--g-warn); }
+    @media (max-width: 580px) {
+      .set-row { flex-wrap: wrap; gap: 10px; }
+      .update-bar { padding: 12px; gap: 10px; }
     }
 
     /* 未选英雄快捷列表 */
@@ -411,6 +433,16 @@
         <button id="theme-btn" class="lg-capsule theme-btn">夜间模式</button>
       </div>
     </header>
+
+    <section id="update-bar" class="update-bar hidden" aria-label="软件更新">
+      <div class="update-info">
+        <strong id="update-title"></strong>
+        <div id="update-notes"></div>
+        <div id="update-stage" role="status"></div>
+        <progress id="update-progress" max="100" aria-label="下载进度"></progress>
+      </div>
+      <button class="pill-btn primary" id="btn-start-update">立即更新</button>
+    </section>
 
     <!-- 主液态玻璃面板 -->
     <main class="lg-panel">
@@ -544,6 +576,18 @@
             </div>
 
             <div class="set-row">
+              <div>
+                <label for="set-hotkey" class="set-title">详情快捷键</label>
+                <div class="set-desc">点击录入框，按下组合键，如 Ctrl+Shift+F8</div>
+                <div id="hotkey-status" class="set-desc" role="status"></div>
+              </div>
+              <div class="set-controls">
+                <input id="set-hotkey" type="text" class="num-input" readonly placeholder="未绑定 · 点击录入" aria-describedby="hotkey-status" />
+                <button id="btn-clear-hotkey" class="pill-btn">清除</button>
+              </div>
+            </div>
+
+            <div class="set-row">
               <div><div class="set-title">推荐门槛（平滑 / 首选）</div><div class="set-desc">小样本平滑强度与首选最低样本局数</div></div>
               <div class="set-controls">
                 <input id="set-smoothing" class="num-input" type="number" min="0" max="10000" step="100" />
@@ -557,7 +601,7 @@
             </div>
 
             <div class="set-row">
-              <div><div class="set-title">从 GitHub 更新统计</div><div class="set-desc">仅从公开数据仓库拉取并校验 SHA-256</div></div>
+              <div><div class="set-title">从 GitHub 更新统计</div><div class="set-desc">支持 jsDelivr 备用线路，按 SHA-256 校验</div></div>
               <div class="set-controls"><div id="set-data" class="lg-switch"></div></div>
             </div>
 
@@ -656,6 +700,21 @@
       [0, 1, 2].forEach(i => document.getElementById("view-" + i).classList.toggle("hidden", i !== tab));
       document.getElementById("hero-head").classList.toggle("hidden", tab === 2);
 
+      // 软件更新独立于统计同步，所有页面共用入口。
+      const update = state.update;
+      document.getElementById("update-bar").classList.toggle("hidden", !update.available);
+      document.getElementById("update-title").textContent = `有新版本 ${update.version}`;
+      document.getElementById("update-notes").textContent = update.notes;
+      const start = document.getElementById("btn-start-update");
+      start.disabled = !update.can_start;
+      start.textContent = update.stage ? "更新中…" : "立即更新";
+      document.getElementById("update-stage").textContent = update.stage +
+        (update.progress == null ? "" : ` · ${update.progress}%`);
+      const progress = document.getElementById("update-progress");
+      progress.classList.toggle("hidden", !update.stage);
+      if (update.progress == null) progress.removeAttribute("value");
+      else progress.value = update.progress;
+
       // 分段下拉
       const bandSel = document.getElementById("band-select");
       if (bandSel.options.length !== state.bands.length) {
@@ -718,7 +777,9 @@
       document.getElementById("choice-pk").textContent = of.pentakill || "";
       const grid = document.getElementById("offer-grid");
       grid.classList.toggle("four", of.slots.length === 4);
-      grid.innerHTML = of.slots.map(s => `
+      grid.innerHTML = of.slots.map(s => s.pending
+        ? '<div class="offer-card pending" role="status">识别中…</div>'
+        : `
         <div class="offer-card ${s.best ? 'best' : 'dim'}">
           <div class="offer-top">
             <span class="${s.best ? 'best-tag' : ''}">${escapeHtml(s.verdict_label)}</span>
@@ -750,6 +811,9 @@
       document.getElementById("set-winrate").classList.toggle("on", Boolean(st.show_winrate));
       document.getElementById("set-corner").value = st.overlay_corner;
       document.getElementById("set-badge").value = st.badge_position;
+      document.getElementById("set-hotkey").value = st.overlay_hotkey;
+      document.getElementById("hotkey-status").textContent = st.hotkey_status;
+      document.getElementById("hotkey-status").classList.toggle("error", st.hotkey_error);
       if (document.activeElement !== document.getElementById("set-smoothing"))
         document.getElementById("set-smoothing").value = st.smoothing_games;
       if (document.activeElement !== document.getElementById("set-reliable"))
@@ -785,6 +849,23 @@
     document.getElementById("set-reliable").addEventListener("change", e => call("setSetting", "reliable_games", Number(e.target.value)));
     document.getElementById("btn-clear-shots").addEventListener("click", () => call("clearShots"));
     document.getElementById("btn-check-update").addEventListener("click", () => call("checkUpdate"));
+    document.getElementById("btn-start-update").addEventListener("click", () => call("startUpdate"));
+    document.getElementById("btn-clear-hotkey").addEventListener("click", () => call("clearHotkey"));
+    document.getElementById("set-hotkey").addEventListener("keydown", e => {
+      if (e.key === "Tab") return;
+      e.preventDefault();
+      if (e.key === "Escape") { e.target.blur(); return; }
+      if (e.repeat || e.isComposing || ["Control", "Shift", "Alt", "Meta", "AltGraph"].includes(e.key)) return;
+      // 仅转换为 Qt PortableText，保留修饰键与单键，统一由原生入口检查合法性与占用。
+      const keys = [];
+      if (e.ctrlKey) keys.push("Ctrl");
+      if (e.altKey) keys.push("Alt");
+      if (e.shiftKey) keys.push("Shift");
+      if (e.metaKey) keys.push("Meta");
+      const key = /^(Key[A-Z]|Digit[0-9])$/.test(e.code) ? e.code.slice(-1) : e.key;
+      keys.push(key.length === 1 ? key.toUpperCase() : key);
+      call("setHotkey", keys.join("+"));
+    });
 
     // 离线英雄搜索下拉
     const searchInput = document.getElementById("search-input");

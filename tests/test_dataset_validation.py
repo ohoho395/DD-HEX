@@ -1,7 +1,7 @@
 """A valid digest does not make malformed statistics safe to activate."""
 import hashlib
 import json
-import shutil
+import lzma
 
 import pytest
 
@@ -18,6 +18,88 @@ def rewrite(folder, name, value):
     manifest["files"][name] = {"sha256": hashlib.sha256(body).hexdigest(), "size": len(body)}
     (folder / "latest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return manifest
+
+
+@pytest.mark.parametrize("size", [None, True, False, -1, 1.0, "1", 32 * 1024**2 + 1])
+def test_manifest_rejects_invalid_size(tmp_path, size):
+    manifest = make_dataset(tmp_path, bands=False)
+    manifest["files"]["meta.json"]["size"] = size
+    with pytest.raises(public.DatasetError):
+        public.check_manifest(manifest)
+
+
+def test_manifest_allows_exact_limits_but_not_one_extra_byte(tmp_path):
+    manifest = make_dataset(tmp_path, bands=False)
+    files = manifest["files"]
+    files["extra.json"] = {"sha256": "0" * 64}
+    for entry in files.values():
+        entry["size"] = public.MAX_FILE_BYTES
+    files["optional.json"] = {"sha256": "0" * 64, "size": 0}
+    public.check_manifest(manifest)
+    files["optional.json"]["size"] = 1
+    with pytest.raises(public.DatasetError):
+        public.check_manifest(manifest)
+
+
+@pytest.mark.parametrize("seq", [False, True, -1, "2", 2.0, [], {"bad": 1}])
+def test_manifest_rejects_invalid_seq(tmp_path, seq):
+    with pytest.raises(public.DatasetError):
+        public.check_manifest(make_dataset(tmp_path, bands=False, seq=seq))
+
+
+def test_legacy_manifest_allows_missing_size_and_null_or_missing_seq(tmp_path):
+    manifest = make_dataset(tmp_path, bands=False, seq=None)
+    del manifest["files"]["meta.json"]["size"]
+    public.check_manifest(manifest)
+    del manifest["seq"]
+    public.check_manifest(manifest)
+
+
+def test_bad_cached_seq_does_not_prevent_startup(tmp_path):
+    make_dataset(tmp_path / "bundled", bands=False)
+    make_dataset(tmp_path / "data" / "public", bands=False, seq=[1], snapshot_at="2026-10-28")
+    store = public.PublicStore(tmp_path / "data", bundled=tmp_path / "bundled", check_updates=False)
+    assert store.dataset.origin == "bundled" and store.win_data("17")
+
+
+def test_load_best_skips_type_error_in_one_candidate(tmp_path, monkeypatch):
+    make_dataset(tmp_path / "bundled", bands=False)
+    read = public._read
+
+    def broken_read(path):
+        if path.parent == tmp_path / "downloaded":
+            raise TypeError("damaged cache")
+        return read(path)
+
+    monkeypatch.setattr(public, "_read", broken_read)
+    best = public.load_best([(tmp_path / "downloaded", "downloaded"), (tmp_path / "bundled", "bundled")])
+    assert best.origin == "bundled"
+
+
+def test_pack_limit_counts_decompressed_bytes_including_whitespace(monkeypatch):
+    # 仅增减 JSON 空白，让压缩包和还原后的文件都很小，单独验证解压上限。
+    raw = json.dumps({"format": public.PACK_FORMAT, "files": {"meta.json": {}}}).encode() + b" " * 131072
+    monkeypatch.setattr(public, "MAX_DATASET_BYTES", len(raw))
+    assert public.unpack(lzma.compress(raw)) == {"meta.json": b"{}\n"}
+    with pytest.raises(public.DatasetError):
+        public.unpack(lzma.compress(raw + b" "))
+
+
+def test_truncated_xz_rejected_even_if_json_was_complete():
+    raw = json.dumps({"format": public.PACK_FORMAT, "files": {"meta.json": {}}}).encode()
+    with pytest.raises(public.DatasetError):
+        public.unpack(lzma.compress(raw)[:-1])
+
+
+def test_pack_limits_restored_files_after_json_formatting(monkeypatch):
+    obj = {"id": [1, 2, 3]}
+    blob = lzma.compress(json.dumps({"format": public.PACK_FORMAT, "files": {"meta.json": obj}}).encode())
+    expected = (json.dumps(obj, indent=1) + "\n").encode()
+    monkeypatch.setattr(public, "MAX_FILE_BYTES", len(expected))
+    assert public.unpack(blob) == {"meta.json": expected}
+    monkeypatch.setattr(public, "MAX_FILE_BYTES", len(expected) - 1)
+    with pytest.raises(public.DatasetError, match="还原文件"):
+        public.unpack(blob)
 
 
 @pytest.mark.parametrize("name,value", [

@@ -11,6 +11,6 @@
 | 别名和 OCR 纠错 | 英雄别名整理自 Hexdata。外号和识别纠错表由上游整理。 |
 | 当前卡片与首选 | 本机截屏经 RapidOCR 识别，与本地数据匹配。DD HEX 结合胜率、场次与平滑参数计算首选，保留样本不足提示。 |
 
-默认离线使用快照。主动开启统计更新后，读取 https://raw.githubusercontent.com/czgreat/aramhex-data/main 并核验 SHA-256。DD HEX 不从你的游戏内存、客户端接口或对局记录采集胜率。公开导出资料能核实统计口径，无法据此确认每场原始记录的具体采集接口。
+默认开启统计更新，从 [ohoho395/ddhex-data](https://github.com/ohoho395/ddhex-data) 镜像下载，支持 jsDelivr CDN 回退和 XZ 单包压缩下载，按 SHA-256 校验。关闭统计更新后继续使用本地快照。官方资料随软件更新。DD HEX 不从你的游戏内存、客户端接口或对局记录采集胜率。公开导出资料能核实统计口径，无法据此确认每场原始记录的具体采集接口。
 
 统计源 https://github.com/czgreat/aramhex-data ，许可 CC BY-NC 4.0，须署名且限非商业用途。代码源 https://github.com/czgreat/aramhex ，MIT。腾讯及 Riot 游戏素材各归原权利人。

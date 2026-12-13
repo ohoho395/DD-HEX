@@ -10,14 +10,14 @@ from importlib import resources
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QUrl, Signal, Slot
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from .. import __version__, i18n, recommend, update
 from ..data.public import BANDS
 from ..data.tencent import RARITY_CN
 from ..panel import split_augment_samples
-from . import autostart, desktop_style
+from . import autostart
 from .data_status import data_status_html, statistics_settings_text
 
 log = logging.getLogger(__name__)
@@ -91,6 +91,21 @@ def _item_uri(icons, item: dict) -> str:
             return f"data:image/png;base64,{raw}"
     path = icons.local("item", item.get("id"), item.get("icon")) if icons and item.get("id") else None
     return _file_data_uri(str(path)) if path else ""
+
+
+def _update_state(win) -> dict:
+    info = win._update_info or {}
+    bar = win.update_progress
+    # Web 页显示时原生页整体不可见，isHidden() 才能区分进度条自身的显示状态。
+    active = not bar.isHidden()
+    return {
+        "available": bool(info),
+        "version": info.get("version") or "",
+        "notes": info.get("notes") or "",
+        "stage": bar.format() if active else "",
+        "progress": bar.value() * 100 // bar.maximum() if active and bar.maximum() > 1 else None,
+        "can_start": bool(info) and win.btn_update.isEnabled() and not (win._worker and win._worker.isRunning()),
+    }
 
 
 def build_state_payload(win, snap: dict, d: dict | None) -> dict:
@@ -199,23 +214,32 @@ def build_state_payload(win, snap: dict, d: dict | None) -> dict:
     pending = (snap.get("offer") or {}).get("pending_columns") or ()
     waiting = any(pending)
     offer_slots = []
-    for row in (ev.get("slots") or []):
+    for i, row in enumerate(ev.get("slots") or []):
+        index = row.get("index", i)
+        if 0 <= index < len(pending) and pending[index]:
+            offer_slots.append({
+                "pending": True, "name": "识别中…", "best": False, "verdict_label": "",
+                "rarity": "", "tier": "", "win": "", "delta": "", "games": "", "note": "",
+            })
+            continue
         verdict = row.get("verdict")
         best = verdict == "best" and not row.get("sample_warning") and not waiting
         label = {"best": "首选", "ok": "可选", "reroll": "可考虑刷新", "nodata": "无数据"}.get(verdict, "未识别")
         if verdict == "best" and row.get("sample_warning"):
             label = "仅供参考"
+        if waiting and verdict == "best":
+            label = ""
         tier = " · ".join(x for x in (RARITY_CN.get(row.get("rarity")), row.get("tier")) if x)
         win_txt = ""
         if show_win:
-            rate = recommend.win_text(row)
-            win_txt = rate[2:] if rate.startswith("胜率") else rate
+            win_txt = recommend.win_text(row).removeprefix("胜率")
         note = ""
         if verdict == "nodata":
             note = {"excluded": recommend.NODATA_NOTE, "new": recommend.NEW_NOTE,
                     "rare": "本英雄暂无可靠样本", "tier_only": "仅有官方评级，暂无胜率样本"}.get(
                         row.get("basis"), "暂无可靠样本")
         offer_slots.append({
+            "pending": False,
             "name": str(row.get("name") or "未识别"),
             "rarity": str(row.get("rarity") or ""),
             "tier": tier,
@@ -239,6 +263,7 @@ def build_state_payload(win, snap: dict, d: dict | None) -> dict:
 
     return {
         "version": __version__,
+        "update": _update_state(win),
         "theme": getattr(win, "_theme", "dark"),
         "tab": win.tabs.currentIndex(),
         "band": s.data_band or "",
@@ -257,6 +282,9 @@ def build_state_payload(win, snap: dict, d: dict | None) -> dict:
             "game_lang": s.game_lang,
             "show_winrate": s.show_winrate,
             "overlay_corner": s.overlay_corner,
+            "overlay_hotkey": s.overlay_hotkey,
+            "hotkey_status": win.hotkey_status.text(),
+            "hotkey_error": bool(win.hotkey_status.property("error")),
             "badge_position": s.badge_position,
             "smoothing_games": s.smoothing_games,
             "reliable_games": s.reliable_games,
@@ -361,9 +389,26 @@ class WebBridge(QObject):
     def checkUpdate(self) -> None:
         self._win.check_update(manual=True)
 
+    @Slot()
+    def startUpdate(self) -> None:
+        if _update_state(self._win)["can_start"]:
+            self._win._start_update()
+            self._win.refresh()
+
+    @Slot(str)
+    def setHotkey(self, text: str) -> None:
+        self._win._hotkey_edited(QKeySequence.fromString(text, QKeySequence.SequenceFormat.PortableText))
+        self._win.refresh()
+
+    @Slot()
+    def clearHotkey(self) -> None:
+        self.setHotkey("")
+
 
 class LiquidWebHost(QWidget):
     """Hosts the offline Chromium QWebEngineView displaying lolhex/ui/web/index.html."""
+
+    failed = Signal(str)
 
     def __init__(self, win, parent=None):
         super().__init__(parent)
@@ -385,15 +430,24 @@ class LiquidWebHost(QWidget):
         self.channel.registerObject("ddhex", self.bridge)
         self.view.page().setWebChannel(self.channel)
         self.view.loadFinished.connect(self._on_load_finished)
+        self.view.renderProcessTerminated.connect(self._on_render_terminated)
         lay.addWidget(self.view)
 
+    def load(self) -> None:
         html_path = Path(__file__).resolve().parent / "web" / "index.html"
         self.view.setUrl(QUrl.fromLocalFile(str(html_path)))
 
     def _on_load_finished(self, ok: bool) -> None:
-        self._loaded = ok
-        if ok and self._pending_json:
-            self._flush(self._pending_json)
+        if not ok:
+            self._loaded = False
+            self.failed.emit("Web 页面加载失败")
+            return
+        self._on_ready()
+
+    def _on_render_terminated(self, status, code: int) -> None:
+        self._loaded = False
+        log.warning("Web 渲染进程已退出（%s，退出码 %d）", status, code)
+        self.failed.emit("Web 渲染进程已退出")
 
     def _on_ready(self) -> None:
         self._loaded = True

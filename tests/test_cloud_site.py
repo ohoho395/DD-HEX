@@ -2,9 +2,11 @@
 import json
 
 import pytest
+from conftest import make_dataset
 
 from lolhex import BACKUP_SITES, WEBSITE, cloud, distribution, patch, update
 from lolhex.config import Settings, app_home
+from lolhex.data import http
 from lolhex.data.public import PublicStore
 
 
@@ -30,26 +32,61 @@ def test_copied_cloud_cannot_enable_network(monkeypatch, tmp_path):
     assert update.download_page() == ""
 
 
-def test_default_store_never_syncs_until_user_opts_in(tmp_path, monkeypatch):
+def test_default_statistics_routes_use_only_ddhex_data():
+    assert distribution.DATA_REPO == "ohoho395/ddhex-data"
+    assert distribution.DATA_RAW_URL == f"https://raw.githubusercontent.com/{distribution.DATA_REPO}/main"
+    assert distribution.DATA_URLS == (distribution.DATA_RAW_URL, *distribution.DATA_CDN_URLS)
+    assert distribution.DATA_CDN_URLS == (
+        f"https://fastly.jsdelivr.net/gh/{distribution.DATA_REPO}@main",
+        f"https://gcore.jsdelivr.net/gh/{distribution.DATA_REPO}@main",
+        f"https://cdn.jsdelivr.net/gh/{distribution.DATA_REPO}@main",
+    )
+
+
+def test_disabled_statistics_skip_all_routes_until_reenabled(tmp_path, monkeypatch):
     def no_request(*a, **k):
-        pytest.fail("statistics accessed before opt-in")
+        pytest.fail("statistics accessed while disabled")
+
     monkeypatch.setattr(cloud.requests, "get", no_request)
     assert Settings().check_data_updates is True
     assert distribution.UPDATE_REPO == "ohoho395/DD-HEX"
-    assert distribution.DATA_REPO == "ohoho395/ddhex-data"
     store = PublicStore(tmp_path, managed_official=True, check_updates=False)
     assert store.check_updates is False
     assert store.sync_data(force=True) is False
     assert store.sync_data(force=True, manual=True) is False
-    assert store.base_urls == [distribution.DATA_RAW_URL]
+    assert store.base_urls == list(distribution.DATA_URLS)
     seen = []
+
     def unavailable(url, **kw):
         seen.append(url)
         raise cloud.requests.ConnectionError("offline")
+
     monkeypatch.setattr(cloud.requests, "get", unavailable)
     store.check_updates = True
     store.sync_data(force=True)
-    assert seen == [distribution.DATA_RAW_URL + "/latest.json"]
+    assert seen == [f"{base}/latest.json" for base in distribution.DATA_URLS]
+    assert store.sync_state == "failed"
+
+
+@pytest.mark.parametrize("index", range(len(distribution.DATA_URLS)))
+def test_statistics_stop_at_first_working_route(tmp_path, monkeypatch, no_network, index):
+    bundled = tmp_path / "bundled"
+    manifest = make_dataset(bundled)
+    store = PublicStore(tmp_path / "data", bundled=bundled, check_updates=True)
+    source = distribution.DATA_URLS[index]
+    seen = []
+
+    def fetch(url, **kw):
+        seen.append(url)
+        if url != f"{source}/latest.json":
+            raise cloud.requests.ConnectionError("source unavailable")
+        return json.dumps(manifest).encode()
+
+    monkeypatch.setattr(http, "fetch", fetch)
+    assert not store.sync_data(force=True)
+    assert seen == [f"{base}/latest.json" for base in distribution.DATA_URLS[:index + 1]]
+    assert store.sync_state == "unchanged"
+    assert store.last_check_source == source
 
 
 @pytest.mark.parametrize("repo", ["czgreat/aramhex", "CZGREAT/ARAMHEX", "czgreat/aramhex-data", "https://github.com/me/fork", "bad"])

@@ -183,6 +183,8 @@ class Settings:
     send_usage: bool = False
     # 玩家自己在设置里改过的项（1.1.1）：云控改默认值时不碰这些（见 cloudsettings.py）
     user_set: list = field(default_factory=list)
+    # 新配置直接使用 0.2.2 起的统计更新默认值，旧配置只迁移一次。
+    check_data_updates_migrated: bool = True
     extra: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -229,6 +231,12 @@ class Settings:
         hotkey_migrated = s.overlay_hotkey == "Ctrl+Shift+F8" and "overlay_hotkey" not in s.user_set
         if hotkey_migrated:
             s.overlay_hotkey = DEFAULT_OVERLAY_HOTKEY
+        # 旧版自动写入的关闭值也要在推断 user_set 前处理，保留玩家主动关闭的选择。
+        migrate_data_updates = not broken and data.get("check_data_updates_migrated") is not True
+        if migrate_data_updates:
+            if s.check_data_updates is False and "check_data_updates" not in s.user_set:
+                s.check_data_updates = True
+            s.check_data_updates_migrated = True
         if data and "user_set" not in data:
             # 1.1.0 以前的设置文件没记谁改过：和默认值不一样的就当玩家自己改的，云控改默认值时不碰
             dflt = cls()
@@ -313,7 +321,7 @@ class Settings:
                 log.warning("坏的设置文件改名为 %s，这次用默认设置", backup.name)
             except OSError as e:
                 log.warning("坏的设置文件没法改名：%s", e)
-        if hotkey_migrated or privacy_migrated or not path.exists():
+        if hotkey_migrated or migrate_data_updates or privacy_migrated or not path.exists():
             s.save(path)
         return s
 

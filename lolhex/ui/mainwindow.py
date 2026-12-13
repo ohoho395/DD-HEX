@@ -15,7 +15,7 @@ import webbrowser
 from html import escape
 from importlib import resources
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout,
                                QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QScrollArea,
@@ -130,7 +130,7 @@ class RankWorker(QThread):
 
 
 class UpdateWorker(QThread):
-    """后台线程：mode=check 查有没有新版本（手动检查时先同步统计数据，结果发 data_done）；
+    """后台线程：mode=check 查有没有新版本，mode=data 独立同步统计数据并发送 data_done；
     mode=download 先试增量更新（只下变了的文件，官网优先），不行再从 GitHub 下完整安装包；
     增量失败、安装包下不了或太慢、便携版要整包，都发 manual（原因, 网盘链接）让用户去网盘下载。
     strict=True（手动检查）时连不上会发 failed，没有新版本发 uptodate。"""
@@ -151,14 +151,15 @@ class UpdateWorker(QThread):
 
     def run(self):
         try:
-            if self.mode == "check":
+            if self.mode == "data":
+                try:
+                    msg = self.data_sync()
+                except Exception as e:
+                    logging.getLogger(__name__).warning("手动同步统计数据失败：%s", e)
+                    msg = statistics_check_message({"data_check_state": "failed"})
+                self.data_done.emit(msg)
+            elif self.mode == "check":
                 self.cloud.emit(cloud.refresh())
-                if self.data_sync:
-                    try:
-                        self.data_done.emit(self.data_sync())
-                    except Exception as e:
-                        logging.getLogger(__name__).warning("手动同步统计数据失败：%s", e)
-                        self.data_done.emit("统计数据这次没连上，稍后会自动再试。")
                 info = update.check(__version__, strict=self.strict)
                 if info:
                     self.found.emit(info)
@@ -168,22 +169,24 @@ class UpdateWorker(QThread):
                 log = logging.getLogger(__name__)
                 try:
                     changed, stale = patch.prepare(self.info["version"], self.progress.emit, phase=self.phase.emit)
-                    self.patched.emit(changed, stale)
-                    return
                 except patch.NotWritable as e:
                     log.info("软件所在的文件夹不能写入：%s", e)
                     self.manual.emit("软件所在的文件夹不能写入（比如装在 Program Files），这次需要手动下载安装。",
                                      update.pan_links())
                     return
                 except patch.NeedFullInstall as e:
+                    # 清单缺失或元数据无效也走整包，便携版仍提示手动下载。
                     log.info("要整包更新：%s", e)
-                    reason = str(e) if isinstance(e, patch.IncompleteRollback) else "这次更新需要重新下载安装包。"
+                    if not self.info.get("url") or is_portable():
+                        reason = str(e) if isinstance(e, patch.IncompleteRollback) else "这次更新需要重新下载安装包。"
+                        self.manual.emit(reason, update.pan_links())
+                        return
                 except Exception as e:
                     log.warning("增量更新失败：%s", e)
                     self.manual.emit("更新文件下载失败。", update.pan_links())
                     return
-                if not self.info.get("url") or is_portable():
-                    self.manual.emit(reason, update.pan_links())
+                else:
+                    self.patched.emit(changed, stale)
                     return
                 self.phase.emit("从 GitHub 下载安装包…")
                 try:
@@ -325,6 +328,11 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.update_bar)
         self._update_info = None
         self._worker = None
+        self._data_worker = None
+        # 原生和 Web 设置页共用窗口状态栏，统计检查不再等待或叠加软件更新弹窗。
+        bar = self.statusBar()
+        bar.messageChanged.connect(lambda msg: bar.setVisible(bool(msg)))
+        bar.hide()
         # 助手常驻托盘，可能好几天不重启：平时也定时查更新
         self._update_timer = QTimer(self)
         self._update_timer.timeout.connect(self.check_update)
@@ -493,17 +501,18 @@ class MainWindow(QMainWindow):
         viewport.setWidget(root)
         self.web_host = None
         if web_ui.webengine_available():
-            try:
-                self.web_host = web_ui.LiquidWebHost(self)
-            except Exception:
-                logging.getLogger(__name__).exception("QWebEngineView 初始化失败，回退原生 Qt 界面")
-                self.web_host = None
-        if self.web_host is not None:
             self._stack = QStackedWidget()
             self._stack.addWidget(viewport)
-            self._stack.addWidget(self.web_host)
-            self._stack.setCurrentWidget(self.web_host)
             self.setCentralWidget(self._stack)
+            try:
+                self.web_host = web_ui.LiquidWebHost(self)
+                self.web_host.failed.connect(self._fallback_to_native)
+                self._stack.addWidget(self.web_host)
+                self._stack.setCurrentWidget(self.web_host)
+                self.web_host.load()
+            except Exception:
+                logging.getLogger(__name__).exception("QWebEngineView 初始化失败")
+                self._fallback_to_native("Web 界面初始化失败")
         else:
             self.setCentralWidget(viewport)
 
@@ -511,6 +520,16 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self.refresh)
         self.timer.start(1000)
         self.refresh()
+
+    def _fallback_to_native(self, reason: str) -> None:
+        host, self.web_host = self.web_host, None
+        self._stack.setCurrentIndex(0)
+        if host is not None:
+            self._stack.removeWidget(host)
+            host.deleteLater()
+        message = f"{reason}，已切换到原生 Qt 界面。"
+        logging.getLogger(__name__).warning(message)
+        self.statusBar().showMessage(message)
 
     # ---------- 设置 ----------
 
@@ -600,10 +619,11 @@ class MainWindow(QMainWindow):
         hotkey_row.addWidget(clear_hotkey)
         hotkey_service = getattr(self.overlay, "hotkey", None)
         self.hotkey_status = QLabel(hotkey_service.status if hotkey_service else "游戏或选英雄在前台时启用。")
+        self.hotkey_status.setTextFormat(Qt.TextFormat.PlainText)
         self.hotkey_status.setWordWrap(True)
         self.hotkey_status.setObjectName("mutedLabel")
         if hotkey_service:
-            hotkey_service.status_changed.connect(self.hotkey_status.setText)
+            hotkey_service.status_changed.connect(self._show_hotkey_status)
         # 主题切换：夜间模式（深色曜石液态玻璃）/ 日间模式（浅色冰霜液态玻璃）
         self.set_theme = QComboBox()
         for code, name in desktop_style.THEME_CHOICES:
@@ -623,7 +643,9 @@ class MainWindow(QMainWindow):
         self.set_auto.setChecked(autostart.is_enabled())
         self.set_data = desktop_style.CheckBox("从公开 GitHub 更新统计（仅限非商业使用）", theme=self._theme)
         self.set_data.setChecked(s.check_data_updates)
-        self.set_data.setToolTip("开启后从 ohoho395/ddhex-data（定时同步自 czgreat/aramhex-data，CC BY-NC 4.0）获取统计并按 SHA-256 校验；不会连接原作者网站或发送匿名编号。")
+        self.set_data.setToolTip("开启后从 GitHub 的 ohoho395/ddhex-data 获取统计，连接失败时尝试 jsDelivr 备用线路。"
+                                 "数据定时同步自 czgreat/aramhex-data（CC BY-NC 4.0），按 SHA-256 校验。"
+                                 "不会连接原作者网站或发送匿名编号。")
         self.set_usage = desktop_style.CheckBox("帮助改善软件（匿名）", theme=self._theme)
         self.set_usage.setChecked(False)
         self.set_usage.setEnabled(False)
@@ -862,7 +884,7 @@ class MainWindow(QMainWindow):
             self._toast(text)
         dd = self.engine.snapshot().get("data") or {}
         note = dd.get("data_note")
-        if note and note.get("id") != self._shown_note:
+        if note and note.get("id") != self._shown_note and self._data_worker is None:
             self._shown_note = note["id"]
             logging.getLogger(__name__).info("右下角提示：%s", note["text"])
             self._toast(note["text"])
@@ -1003,25 +1025,39 @@ class MainWindow(QMainWindow):
                 else:
                     self._offer_manual("", update.pan_links())
 
+    def _show_hotkey_status(self, text: str, *, error: bool = False) -> None:
+        self.hotkey_status.setProperty("error", error)
+        self.hotkey_status.style().unpolish(self.hotkey_status)
+        self.hotkey_status.style().polish(self.hotkey_status)
+        self.hotkey_status.setText(text)
+
     def _hotkey_edited(self, seq) -> None:
         """录完一个组合键（或点了清空）马上生效。不能用的键（单按、被占用）不改原来的设置，下面一行说明原因。"""
         from .hotkey import parse_shortcut
         s = self.engine.settings
-        text = seq.toString(QKeySequence.PortableText)
+        text = seq.toString(QKeySequence.SequenceFormat.PortableText)
+        if not text and not seq.isEmpty():  # Qt 也会把无法解析的键名序列化为空串，不能当作清除。
+            self._show_hotkey_status("快捷键格式无效，请重新录入。", error=True)
+            return
         try:
             parse_shortcut(text)
         except ValueError as exc:
-            self.hotkey_status.setText(f"<span style='color:#ffb4a6'>{escape(str(exc))}</span>")
+            self._show_hotkey_status(str(exc), error=True)
             return
         hotkey_service = getattr(self.overlay, "hotkey", None)
         error = hotkey_service.validate(text) if hotkey_service else ""
         if error:
-            self.hotkey_status.setText(f"<span style='color:#ffb4a6'>{escape(error)}</span>")
+            self._show_hotkey_status(error, error=True)
             return
-        if text == s.overlay_hotkey:
-            return
-        s.set_by_user("overlay_hotkey", text)
-        self._write_settings()
+        if text != s.overlay_hotkey:
+            s.set_by_user("overlay_hotkey", text)
+            self._write_settings()
+            if hotkey_service:
+                hotkey_service.sync(text, False)  # 设置页在前台，游戏激活后由浮窗负责注册。
+        if self.set_hotkey.keySequence() != seq:
+            with QSignalBlocker(self.set_hotkey):
+                self.set_hotkey.setKeySequence(seq)
+        self._show_hotkey_status(hotkey_service.status if hotkey_service else "游戏或选英雄在前台时启用。")
 
     def _toggle_theme(self) -> None:
         self.apply_theme("light" if self._theme == "dark" else "dark")
@@ -1139,25 +1175,28 @@ class MainWindow(QMainWindow):
     def check_update(self, manual: bool = False):
         """启动、再次打开助手时各查一次，平时按云控 update.check_minutes 查（默认 3 小时）；
         只提示，用户点了「立即更新」才下载安装。正在查或正在下载时跳过。
-        manual=True 是设置页「检查更新」按钮：结果（最新 / 有新版本 / 失败）都弹窗告诉用户。"""
+        manual=True 时软件结果弹窗提示，统计数据另起线程检查，结果显示在状态栏。"""
         if not manual and not update.enabled():
             return
+        if manual and self._data_worker is None:
+            self.statusBar().showMessage("正在检查统计数据…")
+            self._data_worker = UpdateWorker("data", parent=self, data_sync=self._sync_data_now)
+            self._data_worker.data_done.connect(self._on_data_synced)
+            self._retire_when_done("_data_worker", self._data_worker)
+            self._data_worker.start()
         if self._worker and self._worker.isRunning():
             if manual:
-                QMessageBox.information(self, "检查更新", "正在检查或下载更新，请稍候。")
+                QMessageBox.information(self, "检查更新", "正在检查或下载软件更新，请稍候。")
             return
-        self._data_msg = ""
-        self._worker = UpdateWorker("check", parent=self, strict=manual,
-                                    data_sync=self._sync_data_now if manual else None)
+        self._worker = UpdateWorker("check", parent=self, strict=manual)
         self._worker.found.connect(lambda info: self._update_found(info, manual))
         self._worker.cloud.connect(self._apply_cloud)
         if manual:
             self.btn_check.setEnabled(False)
             self.btn_check.setText("检查中…")
-            self._worker.data_done.connect(getattr(self, "_on_data_synced", lambda m: setattr(self, "_data_msg", m)))
             self._worker.uptodate.connect(lambda: QMessageBox.information(
-                self, "检查更新", (f"软件已是最新版本（{__version__}）。" if update.enabled()
-                                    else "未配置独立软件更新源，未检查软件版本。") + self._data_line()))
+                self, "检查更新", f"软件已是最新版本（{__version__}）。" if update.enabled()
+                else "未配置独立软件更新源，未检查软件版本。"))
             self._worker.failed.connect(self._check_failed)
             self._worker.finished.connect(lambda: (self.btn_check.setEnabled(True),
                                                    self.btn_check.setText("检查更新")))
@@ -1165,7 +1204,14 @@ class MainWindow(QMainWindow):
         self._worker.start()
 
     def _on_data_synced(self, msg: str) -> None:
-        self._data_msg = msg
+        if getattr(self.engine.store, "sync_state", None) == "failed":
+            self.engine.cloud_changed()  # 手动检查失败，叫醒数据线程按新的退避时间等待。
+        self.statusBar().showMessage(msg.replace("\n", " "), 20000)
+        if not self.isVisible() or self.isMinimized():
+            if self._in_game():
+                self._deferred_toast = msg
+            else:
+                self._toast(msg)
         note_id = (getattr(self.engine.store, "data_note", None) or {}).get("id")
         if note_id:
             self._shown_note = note_id
@@ -1194,13 +1240,9 @@ class MainWindow(QMainWindow):
                 logging.getLogger(__name__).exception("检查官方资料出错")
         return msg
 
-    def _data_line(self) -> str:
-        msg = getattr(self, "_data_msg", "")
-        return f"\n{msg}" if msg else ""
-
     def _check_failed(self, msg: str):
         logging.getLogger(__name__).warning("检查更新失败：%s", msg)
-        box = QMessageBox(QMessageBox.Warning, "检查更新", "检查更新失败，请稍后再试。" + self._data_line(), parent=self)
+        box = QMessageBox(QMessageBox.Warning, "检查更新", "软件版本检查失败，请稍后再试。", parent=self)
         page = update.download_page()
         b_site = box.addButton("独立版本发布页", QMessageBox.ActionRole) if page else None
         box.addButton("关闭", QMessageBox.RejectRole)
@@ -1228,7 +1270,6 @@ class MainWindow(QMainWindow):
         if manual:
             ask = QMessageBox.question(self, "检查更新", f"有新版本 {info['version']}（当前 {__version__}）。"
                                        + (f"\n\n{info['notes']}" if info.get("notes") else "")
-                                       + (f"\n\n{self._data_msg}" if getattr(self, "_data_msg", "") else "")
                                        + "\n\n现在更新吗？")
             if ask == QMessageBox.Yes:
                 if self._worker:
@@ -1279,7 +1320,7 @@ class MainWindow(QMainWindow):
         root = patch.install_root()
         try:
             patch.launch_apply(root, changed, stale, self._update_info["version"], relaunch=str(root / "DD HEX.exe"))
-        except OSError as e:
+        except (OSError, patch.NeedFullInstall) as e:
             return self._update_failed(str(e))
         self.tray.quit()  # 退出让出文件；替换完自动重新打开
         hard_exit_later()

@@ -98,6 +98,18 @@ def test_reset_calibration_deletes_file_so_nothing_is_restored(tmp_path):
     assert not det.restore_calibration() and det.calibration is None
 
 
+def test_reset_before_strip_capture_skips_frame(monkeypatch, store, tmp_path):
+    det = _detector(tmp_path)
+    engine, current = _engine(monkeypatch, store, det)
+    captures = []
+    monkeypatch.setattr(capture, "grab", captures.append)
+    rect = current["rect"]
+    assert det.calibrated_for(rect.width, rect.height)
+    engine.reset_calibration()
+    assert engine._observed_scan(det, rect, full=False, reason="titles", hwnd=7) is None
+    assert not captures and engine._scan_discarded and engine._rescan.is_set()
+
+
 def test_cloud_can_switch_it_off():
     s = Settings()
     assert s.calib_restore is True

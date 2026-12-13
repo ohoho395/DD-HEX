@@ -145,6 +145,7 @@ class Engine:
         self.icons = IconCache(self.home / "data" / "img", allow_network=False)
         self._cs_memo = None    # 选人界面各位置的识别结果缓存（champselect.Memo）
         self._manual_hero = False
+        self._manual_revision = 0
         self._cs_last_seen = 0.0  # 上次在选英雄界面里的时刻（time.monotonic）
         self._cs_gone_since = None  # 扫描确认离开选英雄界面的时刻；客户端不在前台（没扫描）不算离开
         self._last_eval_log = None  # 同一个三选一只记一次评估结果
@@ -168,6 +169,8 @@ class Engine:
 
     def stop(self) -> None:
         self._stop.set()
+        if hasattr(self.store, "cancel_sync"):
+            self.store.cancel_sync()
         self._data_wake.set()
         self._rescan.set()
 
@@ -176,7 +179,7 @@ class Engine:
         self._data_wake.set()
 
     def snapshot(self) -> dict:
-        with self._lock:
+        with self._state_lock():
             s = copy.deepcopy(self.state)
         s["data"] = self.store.status()
         s["settings"] = {"show_winrate": self.settings.show_winrate, "badge_position": self.settings.badge_position,
@@ -205,8 +208,10 @@ class Engine:
 
     def set_hero(self, hero_key) -> None:
         hid = self.store.resolve_hero(hero_key) if hero_key else None
-        self._manual_hero = hid is not None
-        self._set(hero_id=hid, hero_source="manual" if hid else None, hero_candidates=[])
+        with self._state_lock():
+            self._manual_revision += 1
+            self._manual_hero = hid is not None
+            self.state.update(hero_id=hid, hero_source="manual" if hid else None, hero_candidates=[])
         if hid:
             threading.Thread(target=self._prefetch_hero, args=(hid,), daemon=True).start()
         self._reevaluate()
@@ -223,7 +228,8 @@ class Engine:
         if hasattr(self.store, "set_band"):
             self.store.set_band(band or None)
         self._panel_cache = (None, None)
-        hid = self.state.get("hero_id")
+        with self._state_lock():
+            hid = self.state.get("hero_id")
         if hid:
             threading.Thread(target=self._prefetch_hero, args=(hid,), daemon=True).start()
         self._reevaluate()
@@ -259,10 +265,11 @@ class Engine:
         log.info("游戏语言：%s", self.settings.game_lang)
 
     def reset_calibration(self) -> None:
-        with self._lock:
+        with self._state_lock():
             self._scan_epoch = getattr(self, "_scan_epoch", 0) + 1
-        if self._detector:
-            self._detector.reset_calibration()
+            det = self._detector
+        if det is not None:
+            det.reset_calibration()
         self._set_vision(calibrated=False)
         self._rescan.set()
 
@@ -311,6 +318,10 @@ class Engine:
             if hasattr(self.store, "sync_every_s"):
                 self.store.sync_every_s = every
             wait_s = max(600.0, min(self.settings.refresh_hours * 3600 / 4, every / 2))
+            if hasattr(self.store, "seconds_until_sync"):
+                due = self.store.seconds_until_sync()
+                if due > 0:  # 已到期但在对局中时，由对局结束唤醒，避免循环空转。
+                    wait_s = max(1.0, min(wait_s, due))
             official = getattr(self.store, "official", None)
             if official is not None:
                 due = official.seconds_until_check()
@@ -451,10 +462,16 @@ class Engine:
         return 3.0
 
     def _set_hero_auto(self, hid: str, source: str) -> None:
-        if self.state["hero_id"] != hid:
-            self._set(hero_id=hid, hero_source=source)
-            threading.Thread(target=self._prefetch_hero, args=(hid,), daemon=True).start()
-            self._reevaluate()
+        with self._state_lock():
+            # OCR 期间玩家可能已经手选，发布结果前必须在同一把锁内再确认。
+            if self._manual_hero:
+                return
+            self.state["hero_candidates"] = []
+            if self.state["hero_id"] == hid:
+                return
+            self.state.update(hero_id=hid, hero_source=source)
+        threading.Thread(target=self._prefetch_hero, args=(hid,), daemon=True).start()
+        self._reevaluate()
 
     def _champ_select_scan(self, hwnd: int) -> None:
         """截取客户端窗口：头像比对认出预选栏/我方英雄，OCR 认出自己的英雄名。
@@ -465,6 +482,8 @@ class Engine:
         if not rect:
             capture.release()
             return
+        with self._state_lock():
+            manual_revision = self._manual_revision
         img = capture.grab(rect)
         if capture.is_blank(img):
             return
@@ -473,36 +492,35 @@ class Engine:
         dt = time.monotonic() - t0
         if dt > 0.8:
             log.info("选英雄：这次识别用了 %.1f 秒", dt)
-        self._apply_champ_select(cs, img)
+        self._apply_champ_select(cs, img, manual_revision=manual_revision)
 
     CS_NEW_AFTER = 8.0   # 扫描确认离开选英雄界面超过这么多秒再进来，算新的一把（中途偶尔一次没认出界面不算）
     CS_NEW_GAP = 90.0    # 这么久完全没看到选英雄界面（切到别的窗口、排队）再看到，也算新的一把：大乱斗选英雄不会这么长
 
-    def _apply_champ_select(self, cs, img=None) -> None:
+    def _apply_champ_select(self, cs, img=None, *, manual_revision: int | None = None) -> None:
         now = time.monotonic()
-        if cs is False:
-            if self._cs_gone_since is None and self._cs_last_seen:
-                self._cs_gone_since = now
-            # 同一画面也可能是选人结束、游戏窗口还没出现；仅凭离开选人不能判定秒退。
-            # 先保留身份，下一次进入选人时再判新局；实际对局结束仍由 _on_game_end 清理。
-        else:
+        with self._state_lock():
+            self.state["champ_select"] = cs or None
+            if cs is False:
+                if self._cs_gone_since is None and self._cs_last_seen:
+                    self._cs_gone_since = now
+                # 离开选人可能只是游戏还没启动，等下次进入选人时再判新局。
+                return
             left = self._cs_gone_since is not None and now - self._cs_gone_since > self.CS_NEW_AFTER
             gap = self._cs_last_seen and now - self._cs_last_seen > self.CS_NEW_GAP
+            self._cs_last_seen, self._cs_gone_since = now, None
+            if manual_revision is not None and manual_revision != self._manual_revision:
+                return  # 刚进入新局时，截图后手选的英雄也不能当作上一局的清掉。
             if (left or gap) and (self.state["hero_id"] or self._manual_hero):
                 # 新的一把：清掉上一把的英雄。只在对局结束时清的话，选英雄阶段有人秒退（没进游戏），
                 # 下一把在认出新英雄之前一直挂着上一把的（GitHub 玩家反馈，10-21）。
                 # 选英雄时切到浏览器、主窗口去手动选英雄，客户端不在前台不扫描，不能当成离开（复核 10-22）
                 log.info("选英雄：新的一把，清掉上一把的英雄")
                 self._clear_selection()
-            self._cs_last_seen, self._cs_gone_since = now, None
-        self._set(champ_select=cs or None)
-        if cs is False:  # 不在选英雄界面
-            return
-        if self._manual_hero:
-            return
+            if self._manual_hero:
+                return
         if cs and cs.get("mine"):
             self._set_hero_auto(cs["mine"], "ocr")
-            self._set(hero_candidates=[])
         elif not cs and self._icon_bank is None and img is not None:
             self._champ_select_ocr(img)  # 头像库还没下载好时，退回整屏文字识别
 
@@ -594,12 +612,13 @@ class Engine:
         mine, cands = pick_my_hero(found)
         if mine:
             self._set_hero_auto(mine, "ocr")
-            self._set(hero_candidates=[c for c in cands if c != mine])
-        elif cands:
-            self._set(hero_candidates=cands)
+        if cands:
+            with self._state_lock():
+                if not self._manual_hero:
+                    self.state["hero_candidates"] = [c for c in cands if c != mine]
 
     def _clear_selection(self) -> None:
-        with self._lock:
+        with self._state_lock():
             self._scan_epoch = getattr(self, "_scan_epoch", 0) + 1
             self._manual_hero = False
             self._last_eval_log = None
@@ -828,7 +847,9 @@ class Engine:
                     ran = True
             except Exception:
                 log.exception("识别异常")
-            self._set_vision(status="scanning", calibrated=det.confirmed_for(rect.width, rect.height))
+            # 检查与发布状态之间不能插入 UI 的重置，否则会重新显示已校准。
+            with self._state_lock():
+                self.state["vision"].update(status="scanning", calibrated=det.confirmed_for(rect.width, rect.height))
             if ran and getattr(self, "_scan_discarded", False):
                 # 不把“旧画面被丢弃”累计成三次读空，也不再用旧客户区触发整块兜底。
                 visible, misses, proven, verify_layout = False, 0, None, False
@@ -872,10 +893,11 @@ class Engine:
         # 在途全扫描可能已写入定位；只失效内存，不删磁盘上的。磁盘上那份只在画面仍有效时才写，
         # 是本机确认过的位置：换回它，和刚启动时一样。以前置空后下一局先用默认位置，默认位置对不上的
         # 电脑（改过游戏界面缩放等）会整局每 3 秒整块扫描一次，直到再认出一组三选一。云控 calib_restore 可关
-        det.clear_tracking()
-        det.calibration = None
-        restore = getattr(det, "restore_calibration", None)
-        restored = bool(restore and getattr(getattr(self, "settings", None), "calib_restore", True) and restore())
+        with getattr(det, "_track_lock", nullcontext()):
+            det.calibration = None
+            det.clear_tracking()
+            restore = getattr(det, "restore_calibration", None)
+            restored = bool(restore and getattr(getattr(self, "settings", None), "calib_restore", True) and restore())
         with self._lock:
             current = self.state.get("offer")
             if context[0] == getattr(self, "_scan_epoch", 0) or (current or {}).get("_scan_context") == context:
@@ -903,7 +925,12 @@ class Engine:
                 self._discard_scan(det, context, invalid)
                 outcome = "stale"
                 return None
-            frame = capture.grab(rect if full else det.strip_rect(rect))
+            region = rect if full else det.strip_rect(rect)
+            if region is None:  # 判断已校准后，玩家可能刚好点了重新校准。
+                self._scan_discarded = True
+                outcome = "stale"
+                return None
+            frame = capture.grab(region)
             captured = time.perf_counter()
             blank = check_blank and capture.is_blank(frame)
             if check_blank:
@@ -1070,7 +1097,7 @@ class Engine:
                      (published-trace["started"])*1000, (published-trace["captured"])*1000)
 
     def _reevaluate(self, next_offer: dict | None = None) -> dict | None:
-        with self._lock:
+        with self._state_lock():
             self._evaluation_revision += 1
             revision = self._evaluation_revision
             previous = self.state.get("offer")
@@ -1086,7 +1113,7 @@ class Engine:
         if context and (invalid := self._scan_invalid_reason(context)):
             self._discard_scan(self._detector, context, invalid)
             return None
-        with self._lock:
+        with self._state_lock():
             # 后台重算期间可能已结束对局、换英雄或刷新卡片，不能覆盖新状态。
             if (revision != self._evaluation_revision
                     or self.state.get("offer") is not previous or self.state.get("hero_id") != hid

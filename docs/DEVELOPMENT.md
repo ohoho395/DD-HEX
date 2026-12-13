@@ -5,14 +5,14 @@
 ## 目录与边界
 
 - `lolhex/__main__.py`：GUI、headless、截图 OCR、离线推荐 demo 入口。
-- `lolhex/distribution.py`：独立应用标识和维护者自己的更新仓库；默认留空，拒绝原作者软件/数据仓库更新程序。
+- `lolhex/distribution.py` 定义独立应用标识和软件更新源 `ohoho395/DD-HEX`，拒绝使用原作者的程序或数据仓库更新软件。官方资料随软件更新。
 - `lolhex/config.py`：`DDHEX_HOME`、独立数据目录、类型检查、推荐参数持久化。
 - `lolhex/engine.py`：保留截图/识别调度和并发保护，推荐参数变化重算，平滑强度纳入面板缓存。
 - `lolhex/vision/`：原截图、窗口定位、OCR、匹配和三/四选一模块保留。显式禁用 ONNX 遥测；校验固定版本本地模型 SHA-256 后指定路径，缺失/损坏时提示重装，不自动联网下载。
 - `lolhex/recommend.py`：保留原评分和回退，新增可传入的首选样本门槛，默认仍为 1000。原统计和固定样本分档不变。
 - `lolhex/cloud.py`：保留本地默认值及解析工具，读取和刷新均不接受旧云缓存、不请求原服务。`sites=[]`、`own=False`，永久关闭远程遥测。
 - `lolhex/logupload.py`、`rank.py`：远程动作禁用，保留本地脱敏/格式化工具。
-- `lolhex/data/public.py`：内置统计、结构/哈希验证、对局外切换；运行默认源仅在用户主动开启统计更新时使用公开 GitHub 数据仓库。
+- `lolhex/data/public.py` 负责内置统计、结构和哈希验证、对局外切换。默认开启统计更新，使用 `ohoho395/ddhex-data` 镜像，支持 jsDelivr CDN 回退和 XZ 单包压缩下载。
 - `lolhex/update.py`、`patch.py`：独立仓库更新与原 SHA-256/替换/回滚实现；更新资产名、安装 GUID、临时路径、重启 EXE 均独立。
 - `packaging/`：原 PyInstaller onedir/Inno 流程、自检和二进制来源校验，新增分发许可证收集。
 

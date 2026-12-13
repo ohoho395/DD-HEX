@@ -61,6 +61,28 @@ def test_download_ok_when_fast(monkeypatch, tmp_path):
     assert update.download(info, folder=tmp_path).read_bytes() == body
 
 
+@pytest.mark.parametrize("entry", [None, {"sha256": "a" * 64}, {"size": 0, "sha256": "bad"}])
+def test_invalid_patch_manifest_falls_back_to_installer(monkeypatch, tmp_path, entry):
+    pytest.importorskip("PySide6")
+    from lolhex import patch
+    from lolhex.ui import mainwindow
+
+    info = {"version": "0.2.3", "url": "https://example.invalid/setup.exe"}
+    rel = "_internal/lolhex/data/a.json"
+    manifest = {"schema_version": 1, "version": info["version"], "files": {rel: entry}, "patchable": [rel]}
+    monkeypatch.setattr(patch, "install_root", lambda: tmp_path)
+    monkeypatch.setattr(patch, "sources_for", lambda version: ["https://example.invalid"])
+    monkeypatch.setattr(patch.requests, "get", lambda *a, **kw: Resp(manifest))
+    monkeypatch.setattr(mainwindow, "is_portable", lambda: False)
+    monkeypatch.setattr(update, "download", lambda release, progress: tmp_path / "setup.exe")
+    worker = mainwindow.UpdateWorker("download", info=info)
+    ready = []
+    worker.ready.connect(ready.append)
+    worker.run()
+    assert ready == [str(tmp_path / "setup.exe")]
+    assert not (tmp_path / patch.STAGING).exists()
+
+
 def test_worker_offers_netdisk_on_failures(monkeypatch):
     pytest.importorskip("PySide6")
     from lolhex import patch

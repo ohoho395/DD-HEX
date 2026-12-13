@@ -1,5 +1,7 @@
 """玩家端（托管官方资料）运行时一个腾讯请求都不发：只在测试里从 requests 最底层记下所有出站请求来查，
-程序本身不加拦截（代码里本来就不请求腾讯）。以后有人误加了腾讯请求，这个测试会失败。"""
+统计检查即使遇到重定向也只能使用独立数据仓库的预设线路。"""
+
+from io import BytesIO
 
 import pytest
 import requests
@@ -32,7 +34,33 @@ def test_managed_store_never_contacts_tencent(tmp_path, outbound):
     assert store.official_hero(hid, allow_network=True)
     icons = IconCache(tmp_path / "img", allow_network=False)
     icons.local("item", "3031", "https://game.gtimg.cn/images/lol/act/img/item/3031.png")
-    assert outbound, "应该至少检查过一次自有服务器"
-    assert not [u for u in outbound if any(d in u for d in ("qq.com", "gtimg.c"))], outbound
-    assert all(u.startswith(("https://independent.example/", f"{distribution.DATA_RAW_URL}/")) for u in outbound), outbound
+    assert not [u for u in outbound if any(d in u for d in ("qq.com", "gtimg.c", "czgreat"))], outbound
+    stats = [u for u in outbound if not u.startswith("https://independent.example/")]
+    assert stats == [f"{base}/latest.json" for base in distribution.DATA_URLS]
 
+
+
+@pytest.mark.parametrize("target", [
+    "https://game.gtimg.cn/data.json",
+    "https://raw.githubusercontent.com/czgreat/aramhex-data/main/latest.json",
+])
+def test_statistics_redirect_cannot_leave_configured_routes(tmp_path, monkeypatch, target):
+    sent = []
+
+    def send(self, request, **kw):
+        sent.append(request.url)
+        if request.url == target:
+            pytest.fail("统计请求跟随了外部重定向")
+        response = requests.Response()
+        response.request = request
+        response.url = request.url
+        response.status_code = 302
+        response.headers["Location"] = target
+        response.raw = BytesIO()
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    store = PublicStore(tmp_path, bundled=tmp_path / "missing", check_updates=True)
+    assert not store.sync_data()
+    assert store.sync_state == "failed"
+    assert sent == [f"{base}/latest.json" for base in distribution.DATA_URLS]
